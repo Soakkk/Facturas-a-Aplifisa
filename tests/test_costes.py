@@ -110,3 +110,37 @@ def test_se_leen_el_modelo_real_y_los_tokens_de_la_respuesta():
 def test_si_la_respuesta_no_trae_consumo_no_se_rompe_nada():
     from facturas_excel.extraccion import _consumo
     assert _consumo(object()) == ("", 0, 0)
+
+
+# ---------------- tarifas con fecha (cambio del 01/01/2027) ------------------
+def test_la_tarifa_de_3_6_y_3_7_flash_cambia_el_1_de_enero_de_2027():
+    for modelo in ("gemini-3.7-flash", "gemini-3.6-flash-preview-09-2026"):
+        assert costes.precio_de(modelo, date(2026, 12, 31)) == ((0.75, 3.75), True)
+        assert costes.precio_de(modelo, date(2027, 1, 1)) == ((1.50, 7.50), True)
+    # Los demás no cambian.
+    assert costes.precio_de("gemini-2.5-flash", date(2027, 1, 1))[0] == (0.30, 2.50)
+
+
+def test_el_gasto_de_enero_se_anota_a_la_tarifa_de_enero(monkeypatch):
+    monkeypatch.setattr(costes, "euros_por_dolar", lambda: 1.0)
+    diciembre = costes.registrar("gemini-3.7-flash", 1_000_000, 0,
+                                 dia=date(2026, 12, 30))
+    enero = costes.registrar("gemini-3.7-flash", 1_000_000, 0,
+                             dia=date(2027, 1, 2))
+    assert (diciembre, enero) == (0.75, 1.50)
+    assert costes.gasto_del_mes(date(2027, 1, 31)) == 1.50
+
+
+def test_lo_desconocido_se_estima_a_la_tarifa_cara_y_se_dice():
+    # Mejor que el aviso del tope salte pronto que tarde.
+    assert costes.PRECIO_DESCONOCIDO == (1.50, 7.50)
+    assert costes.precio_de("gemini-3.8-flash", date(2026, 12, 1)) == (
+        (1.50, 7.50), False)
+    assert "(tarifa estimada)" in costes.resumen("gemini-3.8-flash")
+
+
+def test_el_precio_escrito_por_el_usuario_manda_tambien_en_2027():
+    ajustes.guardar("precios_modelos", {"gemini-3.7-flash": [0.9, 4.0],
+                                        "gemini-3.8-flash": [1.0, 5.0]})
+    assert costes.precio_de("gemini-3.7-flash", date(2027, 2, 1)) == ((0.9, 4.0), True)
+    assert "(tarifa estimada)" not in costes.resumen("gemini-3.8-flash")

@@ -26,6 +26,10 @@ TEXTOS_MODO = {
 }
 
 
+def _dolares(valor: float) -> str:
+    return f"{valor:.2f}".replace(".", ",")
+
+
 class DialogoModelos(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -77,13 +81,19 @@ class DialogoModelos(QDialog):
         capa_tarifas = QFormLayout(tarifas)
         nota = QLabel(
             "Solo para calcular el gasto. Si un modelo no tiene tarifa, el "
-            "gasto se estima y la barra inferior lo indica. Deje 0 para usar "
-            "la tabla del programa.")
+            "gasto se estima por lo alto y la barra inferior lo indica con "
+            "«(tarifa estimada)». Escriba aquí el precio que publique Google "
+            "y mandará sobre la tabla del programa; deje 0 para usar la "
+            "tabla.")
         nota.setWordWrap(True)
         capa_tarifas.addRow(nota)
         self.tarifas = {}
         propias = ajustes.leer("precios_modelos", {}) or {}
-        for modelo in dict.fromkeys(MODELOS_CONOCIDOS):
+        tabla = costes.tabla_de_precios()
+        # También los que estén puestos ahora, aunque el programa no los
+        # conozca (uno nuevo escrito a mano): si no, no había dónde ponerle
+        # precio y se quedaba para siempre en «tarifa estimada».
+        for modelo in dict.fromkeys(MODELOS_CONOCIDOS + modelos_configurados()):
             entrada, salida = self._spin(), self._spin()
             valor = propias.get(modelo) if isinstance(propias, dict) else None
             if valor:
@@ -95,6 +105,18 @@ class DialogoModelos(QDialog):
             fila.addWidget(QLabel("salida"))
             fila.addWidget(salida)
             (_p, conocido) = costes.precio_de(modelo)
+            de_tabla = tabla.get(modelo)
+            pista = (f"En la tabla del programa hoy: {_dolares(de_tabla[0])} / "
+                     f"{_dolares(de_tabla[1])}." if de_tabla else
+                     "No está en la tabla del programa: se estima a "
+                     f"{_dolares(costes.PRECIO_DESCONOCIDO[0])} / "
+                     f"{_dolares(costes.PRECIO_DESCONOCIDO[1])}.")
+            cambios = costes.PRECIOS_DESDE.get(modelo) or []
+            for desde, (p_in, p_out) in cambios:
+                pista += (f" Desde el {desde:%d/%m/%Y}: {_dolares(p_in)} / "
+                          f"{_dolares(p_out)}.")
+            for control in (entrada, salida):
+                control.setToolTip(pista)
             capa_tarifas.addRow(f"{modelo}{'' if conocido else ' (sin tarifa)'}:",
                                 fila)
             self.tarifas[modelo] = (entrada, salida)
