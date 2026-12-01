@@ -1558,6 +1558,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             ("Ctrl+G", self._exportar_todo),
             ("Ctrl+L", self._ver_escaneos),
             ("Ctrl+R", lambda: self._contrastar_registro()),
+            ("F8", self._ver_campana),
         ):
             QShortcut(QKeySequence(teclas), self, activated=accion)
 
@@ -1576,6 +1577,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         escaneos.addAction("Expedientes por cliente y ejercicio…",
                            self._ver_expedientes)
         escaneos.addAction("Registro de facturas…", self._ver_registro_facturas)
+
+        escaneos.addSeparator()
+        escaneos.addAction("Campaña: qué está exportado de cada cliente…\tF8",
+                           self._ver_campana)
 
         comprobar = self.menuBar().addMenu("Comprobar")
         self.btn_registro = comprobar.addAction(
@@ -2945,6 +2950,21 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                          "Aplifisa como «"
                          + ("IRPF/IVA" if elegido == DIRECTA else "Sólo IVA")
                          + "» desde la próxima exportación.", INFO)
+
+    def _ver_campana(self) -> None:
+        """El panel de la campaña: qué se ha exportado ya de cada cliente en
+        el trimestre, y sus regímenes, para rellenarlos de una sentada."""
+        from facturas_excel.dialogo_campana import DialogoCampana
+        dialogo = DialogoCampana(self)
+        dialogo.exec()
+        nif = normaliza_nif(getattr(self, "_cliente_nif", ""))
+        if nif and nif in dialogo.cambiados and self._bloques:
+            # Se ha cambiado el régimen del cliente que hay cargado: el
+            # lote se rehace con él, como desde su menú.
+            self._perfil_columnas = (None,)
+            self._preparar_recargo()
+            self._rellenar_tabla()
+            self._revalidar_todo()
 
     def _anadir_fila(self, png, f: Factura, tipo, cuenta, gxx, aviso, bloque="",
                      fuentes=None):

@@ -464,3 +464,123 @@ def test_recoger_reconoce_el_excel_con_periodo_y_el_de_antes():
              "TALLERES PRUEBA SL")):
         encaje = _RE_EXCEL.match(nombre)
         assert encaje and encaje.groups() == (tipo, cliente), nombre
+
+
+# =====================================================================
+# 6. Panel «Campaña»
+# =====================================================================
+from datetime import date, datetime
+
+
+def _registro_de_prueba():
+    """Tres clientes: uno con gastos e ingresos del 4T, otro con gastos del
+    3T y una sociedad sin nada."""
+    from facturas_excel import registro_facturas
+    clientes.marcar_cliente(CLIENTE, "ANA PRUEBA")
+    clientes.marcar_cliente("00000000T", "BLAS PRUEBA")
+    clientes.marcar_cliente(SOCIEDAD, "SOCIEDAD PRUEBA SA")
+    registro_facturas.exportar(
+        CLIENTE, {"gasto": [_factura("G-1"), _factura("G-2")],
+                  "venta": [_factura("V-1", nombre="UN COMPRADOR SL")]},
+        {"gasto": "GASTOS.xlsx", "venta": "INGRESOS.xlsx"}, "ANA PRUEBA",
+        cuando=datetime(2027, 1, 12, 10, 0))
+    registro_facturas.exportar(
+        "00000000T", {"gasto": [_factura("G-9", fecha="20/08/2026")]},
+        {"gasto": "GASTOS_B.xlsx"}, "BLAS PRUEBA",
+        cuando=datetime(2026, 10, 5, 9, 0))
+
+
+def test_el_trimestre_de_la_campana_es_el_anterior_al_de_hoy():
+    from facturas_excel import campana
+    assert campana.trimestre_anterior(date(2027, 1, 15)) == (2026, 4)
+    assert campana.trimestre_anterior(date(2026, 12, 1)) == (2026, 3)
+    assert campana.trimestre_anterior(date(2026, 4, 2)) == (2026, 1)
+
+
+def test_lo_exportado_por_cliente_y_trimestre():
+    from facturas_excel import campana
+    _registro_de_prueba()
+    cuarto = campana.exportado(2026, 4)
+    assert cuarto[CLIENTE]["gasto"].texto == "2 · 12/01/2027"
+    assert cuarto[CLIENTE]["venta"].texto == "1 · 12/01/2027"
+    assert "00000000T" not in cuarto                      # lo suyo es del 3T
+    assert campana.exportado(2026, 3)["00000000T"]["gasto"].facturas == 1
+    assert campana.exportado(2026, None)["00000000T"]["gasto"].facturas == 1
+    assert campana.Exportado().texto == "sin nada"
+    assert [nif for nif, _ in campana.clientes_conocidos()] == [
+        CLIENTE, "00000000T", SOCIEDAD]
+
+
+def _celdas(d, columna):
+    return [d.tabla.item(r, columna).text() for r in range(d.tabla.rowCount())]
+
+
+def test_el_panel_de_campana_ensena_lo_exportado_de_cada_cliente():
+    from facturas_excel.dialogo_campana import (
+        C_CLIENTE, C_GASTOS, C_INGRESOS, C_IRPF, DialogoCampana, GRIS, PIE)
+    _registro_de_prueba()
+    d = DialogoCampana(hoy=date(2027, 1, 15))
+    # Por defecto, el trimestre que se presenta: el 4T de 2026.
+    assert (d.combo_trimestre.currentData(), d.combo_ejercicio.currentData()) == (4, 2026)
+    assert _celdas(d, C_CLIENTE) == ["ANA PRUEBA", "BLAS PRUEBA", "SOCIEDAD PRUEBA SA"]
+    assert _celdas(d, C_GASTOS) == ["2 · 12/01/2027", "sin nada", "sin nada"]
+    assert _celdas(d, C_INGRESOS) == ["1 · 12/01/2027", "sin nada", "sin nada"]
+    assert d.tabla.item(1, C_GASTOS).foreground().color() == GRIS
+    assert d.tabla.item(0, C_GASTOS).foreground().color() != GRIS
+    # La sociedad no tiene régimen de IRPF que elegir.
+    assert d.tabla.item(2, C_IRPF).text() == "—"
+    assert d.tabla.cellWidget(2, C_IRPF) is None
+    assert "no que esté importado en Aplifisa" in PIE
+    assert "sin nada: 2" in d.lbl_resumen.text()
+
+    d.combo_trimestre.setCurrentIndex(d.combo_trimestre.findData(3))
+    assert _celdas(d, C_GASTOS) == ["sin nada", "1 · 05/10/2026", "sin nada"]
+
+    d.buscar.setText("blas")
+    assert [d.tabla.isRowHidden(r) for r in range(3)] == [True, False, True]
+
+
+def test_en_el_panel_de_campana_se_rellenan_los_regimenes():
+    from facturas_excel.dialogo_campana import C_IRPF, C_IVA, DialogoCampana
+    _registro_de_prueba()
+    d = DialogoCampana(hoy=date(2027, 1, 15))
+    assert "sin contestar: 3" in d.lbl_resumen.text()
+    irpf = d.tabla.cellWidget(0, C_IRPF)
+    assert irpf.currentText() == "Sin contestar"
+    irpf.setCurrentIndex(irpf.findData(clientes.DIRECTA))
+    iva = d.tabla.cellWidget(0, C_IVA)
+    iva.setCurrentIndex(iva.findData(clientes.TOTAL))
+    assert clientes.regimen_irpf(CLIENTE) == clientes.DIRECTA
+    assert clientes.regimen_recargo(CLIENTE) == clientes.TOTAL
+    assert clientes.nombre_guardado(CLIENTE) == "ANA PRUEBA"   # no se toca
+    assert d.cambiados == {CLIENTE}
+    assert "sin contestar: 2" in d.lbl_resumen.text()
+    # A una sociedad no se le ofrece el recargo de equivalencia.
+    iva_sociedad = d.tabla.cellWidget(2, C_IVA)
+    assert iva_sociedad.findData(clientes.TOTAL) < 0
+    # Y al volver a abrir, está lo guardado.
+    otra = DialogoCampana(hoy=date(2027, 1, 15))
+    assert otra.tabla.cellWidget(0, C_IRPF).currentData() == clientes.DIRECTA
+    assert otra.tabla.cellWidget(0, C_IVA).currentData() == clientes.TOTAL
+
+
+def test_la_campana_se_abre_desde_el_menu_y_rehace_el_lote_si_cambia_su_cliente(
+        monkeypatch):
+    import facturas_excel.dialogo_campana as modulo
+    from facturas_excel.procesar import FacturaProcesada
+    v = _ventana([_factura("F-1", base_requiv=100.0, pct_requiv=5.2,
+                           cuota_requiv=5.2, total_impreso=126.2)])
+    # La línea, también en su bloque (como la deja la lectura).
+    v._bloques[0]["procesadas"] = [
+        (b"", FacturaProcesada("gasto", [v.filas[0].factura], "622", "G13", "", 1))]
+
+    def como_si_lo_cambiara(self):
+        clientes.guardar_regimen_recargo(CLIENTE, clientes.TOTAL)
+        self.cambiados.add(CLIENTE)
+        return 0
+    monkeypatch.setattr(modulo.DialogoCampana, "exec", como_si_lo_cambiara)
+    accion = next(a for menu in v.menuBar().actions()
+                  for a in menu.menu().actions() if "Campaña" in a.text())
+    assert not v._por_el_total()
+    accion.trigger()
+    assert v._por_el_total()
