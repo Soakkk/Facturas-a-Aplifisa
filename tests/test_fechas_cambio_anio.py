@@ -122,3 +122,46 @@ def test_al_corregir_el_anio_de_la_fecha_se_propone_el_mismo_para_la_de_operacio
     boton.click()
     assert v.filas[0].factura.fecha_operacion == "10/11/2026"
     assert not any("fecha de operación" in str(m) for m in v.filas[0].mensajes)
+
+
+# ------------------------------------------- 4. huecos de numeración por año
+def _ventas(*pares):
+    return [Factura(num_factura=n, fecha=f, nombre=f"COMPRADOR {i}",
+                    nif="12345678Z") for i, (n, f) in enumerate(pares)]
+
+
+def _huecos(facturas, **mas):
+    return validacion.huecos_de_numeracion(
+        facturas, ["venta"] * len(facturas), "CLIENTE PRUEBA", **mas)
+
+
+def test_una_venta_de_enero_no_apaga_los_huecos_de_diciembre():
+    facturas = _ventas(("2026/098", "20/12/2026"), ("2026/099", "22/12/2026"),
+                       ("2026/101", "30/12/2026"), ("2027/001", "04/01/2027"))
+    avisos = _huecos(facturas)
+    assert len(avisos) == 1 and "2026/100" in avisos[0]
+
+
+def test_numeracion_que_reinicia_en_enero_avisa_de_los_dos_anios():
+    facturas = _ventas(("0098", "20/12/2026"), ("0099", "22/12/2026"),
+                       ("0101", "30/12/2026"), ("0001", "04/01/2027"),
+                       ("0002", "05/01/2027"), ("0004", "08/01/2027"))
+    texto = " ".join(_huecos(facturas))
+    assert "0100" in texto and "0003" in texto
+
+
+def test_los_huecos_por_anio_no_repiten_ni_inventan():
+    # La serie sigue de diciembre a enero: un solo aviso por hueco.
+    facturas = _ventas(("95", "20/12/2026"), ("96", "22/12/2026"),
+                       ("98", "30/12/2026"), ("99", "04/01/2027"),
+                       ("100", "05/01/2027"), ("102", "08/01/2027"))
+    avisos = _huecos(facturas)
+    assert len(avisos) == 1 and "97" in avisos[0] and "101" in avisos[0]
+    # La 97 está, fechada en enero: en diciembre no falta.
+    facturas = _ventas(("95", "20/12/2026"), ("96", "22/12/2026"),
+                       ("98", "30/12/2026"), ("97", "02/01/2027"))
+    assert _huecos(facturas) == []
+    # Sin cambio de año, como siempre.
+    facturas = _ventas(("95", "20/12/2026"), ("96", "22/12/2026"),
+                       ("98", "30/12/2026"))
+    assert len(_huecos(facturas)) == 1
