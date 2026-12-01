@@ -1,0 +1,124 @@
+"""Fechas y cambio de año (campaña de enero): la fecha de operación, los
+huecos de numeración por año, «Recoger sueltos», el cuadre sin el 4T y el
+taco de diciembre con facturas de enero."""
+from datetime import date
+
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel
+
+from facturas_excel import validacion
+from facturas_excel.app import C_ESTADO, C_FECHA, ICONO_ESTADO, VentanaPrincipal
+from facturas_excel.modelo import Factura
+from facturas_excel.validacion import (
+    OK, REVISAR, aviso_fecha_operacion, validar,
+)
+from facturas_excel.ventana_ficha import fecha_operacion_propuesta
+
+_app = QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def hoy_enero_2027(monkeypatch):
+    monkeypatch.setattr(validacion, "_hoy", lambda: date(2027, 1, 20))
+
+
+def _factura(**cambios):
+    datos = dict(num_factura="F-1", fecha="10/11/2026", nombre="PROVEEDOR PRUEBA",
+                 nif="B12345674", concepto="629", subclave="G22", base_iva=100.0,
+                 pct_iva=21.0, cuota_iva=21.0, total_impreso=121.0,
+                 documento_id="d1", verificacion="doble")
+    datos.update(cambios)
+    return Factura(**datos)
+
+
+def _ventana(*facturas, tipo="gasto"):
+    v = VentanaPrincipal(comprobar_updates=False, restaurar_sesion=False)
+    for f in facturas:
+        v._anadir_fila(b"", f, tipo, f.concepto, f.subclave, "", "b1")
+    v._revalidar_todo()
+    v.tabla.selectRow(0)
+    return v
+
+
+def _textos(v):
+    return " ".join(l.text() for l in v.ficha.findChildren(QLabel))
+
+
+# ------------------------------------------------- 1. fecha de operación
+@pytest.mark.parametrize("fecha, operacion, dice", [
+    ("05/01/2027", "28/12/2026", "otro año"),
+    ("05/01/2027", "28/12/2025", "otro año"),
+    ("02/10/2026", "30/09/2026", "otro trimestre"),
+    ("10/11/2026", "12/11/2026", "posterior"),
+    ("10/11/2026", "31/31/2026", "No se entiende"),
+])
+def test_fecha_de_operacion_dudosa_queda_en_ambar_con_las_dos_fechas(
+        fecha, operacion, dice):
+    r = validar(_factura(fecha=fecha, fecha_operacion=operacion))
+    assert r.estado == REVISAR
+    aviso = next(m for m in r.mensajes if "fecha de operación" in m)
+    assert dice in aviso and fecha in aviso and operacion in aviso
+    assert "fecha_operacion" in aviso.campos and "fecha" in aviso.campos
+
+
+@pytest.mark.parametrize("operacion", [None, "", "10/11/2026", "02/10/2026"])
+def test_fecha_de_operacion_normal_no_avisa(operacion):
+    assert aviso_fecha_operacion("10/11/2026", operacion) == ""
+    assert validar(_factura(fecha_operacion=operacion)).estado == OK
+
+
+def test_la_ficha_ensena_la_fecha_de_operacion_y_deja_corregirla():
+    v = _ventana(_factura(fecha="05/01/2027", fecha_operacion="28/12/2025"))
+    assert v.tabla.item(0, C_ESTADO).text() == ICONO_ESTADO[REVISAR]
+    # Sin columna propia: el aviso señala la celda «Fecha».
+    assert "fecha de operación" in v.tabla.item(0, C_FECHA).toolTip()
+    texto = _textos(v)
+    assert "Fecha oper." in texto and "28/12/2025" in texto
+    assert texto.count("es de otro año") == 1          # no dos veces
+    v.ficha.editor_fecha_operacion.setText("3-1-2027")
+    v.ficha.btn_fecha_operacion.click()
+    f = v.filas[0].factura
+    assert f.fecha_operacion == "03/01/2027"
+    assert f.revision_corregida
+    assert not any("fecha de operación" in str(m) for m in v.filas[0].mensajes)
+    assert v.ficha.editor_fecha_operacion.text() == "03/01/2027"
+
+
+def test_la_fecha_de_operacion_se_vacia_en_todas_las_lineas_de_la_factura():
+    v = _ventana(_factura(fecha_operacion="28/12/2025", total_impreso=131.0),
+                 _factura(fecha_operacion="28/12/2025", base_iva=100.0,
+                          pct_iva=10.0, cuota_iva=10.0, total_impreso=131.0))
+    v.ficha.btn_vaciar_fecha_operacion.click()
+    assert [x.factura.fecha_operacion for x in v.filas] == [None, None]
+    assert "(no tiene)" in _textos(v)
+    assert not v.ficha.btn_vaciar_fecha_operacion.isEnabled()
+
+
+def test_una_fecha_de_operacion_que_no_se_entiende_no_se_guarda():
+    v = _ventana(_factura(fecha_operacion="09/11/2026"))
+    v.ficha.editor_fecha_operacion.setText("mañana")
+    v.ficha.btn_fecha_operacion.click()
+    assert v.filas[0].factura.fecha_operacion == "09/11/2026"
+
+
+@pytest.mark.parametrize("fecha, operacion, propuesta", [
+    ("05/01/2027", "28/12/2025", "28/12/2026"),   # año mal leído
+    ("12/03/2026", "10/03/2025", "10/03/2026"),   # se corrigió el año de Fecha
+    ("05/01/2027", "28/12/2026", ""),             # ya es la que toca
+    ("12/03/2026", "10/03/2026", ""),
+    ("12/03/2026", None, ""),
+])
+def test_propuesta_de_anio_para_la_fecha_de_operacion(fecha, operacion, propuesta):
+    assert fecha_operacion_propuesta(fecha, operacion) == propuesta
+
+
+def test_al_corregir_el_anio_de_la_fecha_se_propone_el_mismo_para_la_de_operacion():
+    v = _ventana(_factura(fecha="12/11/2025", fecha_operacion="10/11/2025"))
+    assert v.ficha.btn_proponer_fecha_operacion is None
+    v.tabla.item(0, C_FECHA).setText("12/11/2026")
+    v.tabla.selectRow(0)
+    boton = v.ficha.btn_proponer_fecha_operacion
+    assert boton is not None and "10/11/2026" in boton.text()
+    boton.click()
+    assert v.filas[0].factura.fecha_operacion == "10/11/2026"
+    assert not any("fecha de operación" in str(m) for m in v.filas[0].mensajes)

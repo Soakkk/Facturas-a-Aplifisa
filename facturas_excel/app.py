@@ -720,6 +720,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.ficha = PanelFicha()
         self.ficha.setMinimumWidth(220)
         self.ficha.discrepancia_resuelta.connect(self._resolver_discrepancia)
+        self.ficha.fecha_operacion_cambiada.connect(self._poner_fecha_operacion)
         lf.addWidget(self.ficha, 1)
         self.split_factura.addWidget(lectura)
         self.split_factura.setStretchFactor(0, 1)

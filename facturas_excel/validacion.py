@@ -394,6 +394,43 @@ def _cada_linea_juntada(pares, pct, cuota, iva, marcar_revisar,
                      f"{mal[0][2]}", "cuota_requiv")
 
 
+def trimestre_de(dia: date) -> int:
+    return (dia.month - 1) // 3 + 1
+
+
+def aviso_fecha_operacion(fecha, fecha_operacion) -> str:
+    """Por qué hay que mirar la fecha de operación, o "" si no hay motivo.
+
+    La fecha de operación sale al Excel (columna «Fecha Oper.») y hasta la
+    1.26.4 no se veía en ningún sitio: un año mal leído (28/12/2025 en una
+    factura de enero de 2027) llegaba a Aplifisa sin que nadie lo viera. Se
+    avisa si cae en otro año o en otro trimestre que la factura, o después
+    de ella. Puede ser verdad (la factura de enero de una entrega de
+    diciembre): por eso es un aviso para comprobar, no un error.
+    """
+    if not fecha_operacion:
+        return ""
+    operacion = fecha_de(fecha_operacion)
+    dia = fecha_de(fecha) if fecha else None
+    arreglo = ("Compruebe las dos con el documento; la de operación se "
+               "corrige o se vacía en la ficha de la factura.")
+    if operacion is None:
+        return (f"No se entiende la fecha de operación «{fecha_operacion}» "
+                f"(la de la factura es {fecha}). {arreglo}")
+    if dia is None or operacion == dia:
+        return ""
+    if operacion.year != dia.year:
+        que = "es de otro año que"
+    elif trimestre_de(operacion) != trimestre_de(dia):
+        que = "es de otro trimestre que"
+    elif operacion > dia:
+        que = "es posterior a"
+    else:
+        return ""
+    return (f"La fecha de operación ({fecha_operacion}) {que} la de la "
+            f"factura ({fecha}). {arreglo}")
+
+
 def porcentaje(v) -> str:
     """21, 10, 5,2... como se escribe, sin ceros de sobra."""
     v = float(v)
@@ -435,11 +472,11 @@ def validar(f: Factura) -> Resultado:
                          "fecha")
         # Una fecha antigua NO se marca: en un requerimiento las facturas
         # son de cualquier año y todas valen (criterio del usuario).
-        operacion = fecha_de(f.fecha_operacion) if f.fecha_operacion else None
-        if operacion and operacion > dia and (operacion - dia).days > 31:
-            marcar_revisar(f"La fecha de operación ({f.fecha_operacion}) es "
-                           f"posterior a la de la factura ({f.fecha}): "
-                           "compruebe las dos", "fecha")
+        motivo = aviso_fecha_operacion(f.fecha, f.fecha_operacion)
+        if motivo:
+            # Va a la columna «Fecha Oper.» del Excel y no tiene columna en
+            # la tabla: se ve y se corrige (o se vacía) en la ficha.
+            marcar_revisar(motivo, "fecha_operacion", "fecha")
     if not f.num_factura:
         marcar_error("Falta el nº de factura (obligatorio)", "num_factura")
     if not f.nombre:

@@ -25,7 +25,9 @@ from facturas_excel.estilo import ACCENT, DANGER, MUTED, WARNING
 from facturas_excel.tabla_facturas import (
     CAMPO_DE_COLUMNA, COLUMNA_DE_CAMPO, C_CUENTA, C_ESTADO, C_GXX,
 )
-from facturas_excel.validacion import ERROR, OK, REVISAR, normalizar_fecha
+from facturas_excel.validacion import (
+    ERROR, OK, REVISAR, fecha_de, normalizar_fecha,
+)
 from facturas_excel.ventana_validacion import MENSAJE_CORREGIDA, MENSAJE_REVISADA
 from facturas_excel.visor import Recuadro
 
@@ -55,6 +57,26 @@ ETIQUETA_DATO = {
     "base_iva": "Base", "cuota_iva": "IVA", "pct_iva": "% IVA",
     "cuota_requiv": "Recargo", "cuota_irpf": "Retención", "total_impreso": "Total",
 }
+
+
+def fecha_operacion_propuesta(fecha, fecha_operacion) -> str:
+    """La fecha de operación con el año que le toca según la de la factura,
+    si el suyo es otro: la misma del año de la factura o, si así quedara
+    después de ella, la del año anterior (la factura de enero de una entrega
+    de diciembre). "" si no hay nada que proponer."""
+    dia = fecha_de(fecha) if fecha else None
+    operacion = fecha_de(fecha_operacion) if fecha_operacion else None
+    if not dia or not operacion or operacion.year == dia.year:
+        return ""
+    for anio in (dia.year, dia.year - 1):
+        try:
+            candidata = operacion.replace(year=anio)
+        except ValueError:               # 29 de febrero en un año sin él
+            continue
+        if candidata <= dia:
+            return ("" if candidata == operacion
+                    else candidata.strftime("%d/%m/%Y"))
+    return ""
 
 
 class FichaMixin:
@@ -367,6 +389,12 @@ class FichaMixin:
             return marcas, linea, otros
 
         marcas, _linea, otros = repartir(registro.get("mensajes") or [])
+        # El aviso de la fecha de operación señala también la celda «Fecha»
+        # de la tabla (no tiene columna propia): en la ficha, una sola vez.
+        de_operacion = marcas.get("fecha_operacion") or []
+        if de_operacion:
+            marcas["fecha"] = [x for x in marcas.get("fecha", [])
+                               if x not in de_operacion]
         filas_doc = self._filas_del_documento(fila)
         lineas = []
         vistos = set()
@@ -440,6 +468,9 @@ class FichaMixin:
             "rol": "Proveedor" if tipo == "gasto" else "Cliente",
             "nombre": f.nombre or "", "nif": f.nif or "",
             "num": f.num_factura or "", "fecha": f.fecha or "",
+            "fecha_operacion": f.fecha_operacion or "",
+            "fecha_operacion_propuesta": fecha_operacion_propuesta(
+                f.fecha, f.fecha_operacion),
             "lineas": lineas, "irpf": irpf, "cuadre": cuadre,
             "tipo": "Gasto (factura recibida)" if tipo == "gasto"
                     else "Ingreso (factura emitida)",
@@ -672,6 +703,32 @@ class FichaMixin:
         texto = f"{d.get('etiqueta')}: se queda el valor de {elegido}."
         self._avisar(f"{texto} {aviso_cuenta}".strip() if aviso_cuenta
                      else texto, EXITO)
+
+    def _poner_fecha_operacion(self, fila: int, texto: str) -> None:
+        """La fecha de operación escrita (o vaciada) en la ficha: a todas las
+        líneas de la factura, que queda «Corregida» como al escribir en la
+        tabla."""
+        if not 0 <= fila < len(self.filas):
+            return
+        texto = (texto or "").strip()
+        valor = normalizar_fecha(texto) if texto else None
+        if valor and fecha_de(valor) is None:
+            self._avisar(f"No se entiende la fecha «{texto}»: escríbala como "
+                         "dd/mm/aaaa.", AVISO)
+            return
+        cambiada = False
+        for r in self._filas_del_documento(fila):
+            registro = self.filas[r]
+            for factura in (registro.factura, *(registro.get("fuentes") or ())):
+                if (factura.fecha_operacion or None) != valor:
+                    factura.fecha_operacion = valor
+                    cambiada = True
+        if not cambiada:
+            return
+        self._marcar_corregida_documento(fila)
+        self._revalidar_todo()
+        self._avisar(f"Fecha de operación: {valor}." if valor else
+                     "Fecha de operación vaciada: no irá al Excel.", EXITO)
 
     def _poner_cuenta_leida(self, fila: int, d: dict, lectura: int,
                             filas_doc) -> str:
