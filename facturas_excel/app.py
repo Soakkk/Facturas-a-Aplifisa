@@ -2907,6 +2907,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         columna = item.column()
         cambiado = False
         a_las_fuentes = True
+        oferta_cuenta = None
         if item.row() < len(self.filas):
             # Lo escrito pasa a la factura en el momento: la tabla solo enseña.
             campo, valor = valor_de_celda(columna, item.text())
@@ -2942,6 +2943,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             aviso = self._nombre_escrito_a_mano(item.row())
         elif columna in (C_CUENTA, C_GXX):
             aviso = self._cuenta_escrita_a_mano(item.row())
+            oferta_cuenta = item.row()
         else:
             aviso = ""
         # Al final, después de copiar el dato a otras facturas (eso las deja
@@ -2953,6 +2955,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._revalidar_todo()
         if aviso:
             self.lbl_estado.setText(aviso)  # despues: _resumen pisa la barra
+        if oferta_cuenta is not None and aviso:
+            self._ofrecer_cuenta_al_proveedor(oferta_cuenta)
 
     def _on_tipo_cambiado(self, control) -> None:
         self._invalidar_contraste_registro()
@@ -3013,6 +3017,84 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         return (f"Guardado: las facturas de {f.nombre} irán a "
                 f"{cuenta}{f' ({gxx})' if gxx else ''} "
                 f"{descripcion_de(cuenta, gxx) or ''}".strip())
+
+    def _otras_del_proveedor_con_otra_cuenta(self, r) -> list[int]:
+        """Las demás facturas de gasto del lote con el NIF del proveedor de
+        la fila `r` y otra cuenta u otra subclave."""
+        f = self.filas[r].factura
+        nif = normaliza_nif(f.nif)
+        if not nif:
+            return []
+        cuenta = ((f.concepto or "").strip(), (f.subclave or "").strip().upper())
+        return [otra for otra, registro in enumerate(self.filas)
+                if otra != r and self._tipo_fila(otra) == "gasto"
+                and normaliza_nif(registro.factura.nif) == nif
+                and ((registro.factura.concepto or "").strip(),
+                     (registro.factura.subclave or "").strip().upper()) != cuenta]
+
+    def _ofrecer_cuenta_al_proveedor(self, r) -> None:
+        """Tras poner a mano la cuenta de una factura: si el proveedor tiene
+        más en el lote con otra cuenta, se ofrece ponérsela también (con un
+        taco de cuarenta tiques del mismo sitio había que ir una a una). No
+        se hace solo: una gasolinera puede traer gasóleo y lavados."""
+        if r >= len(self.filas):
+            return
+        otras = self._otras_del_proveedor_con_otra_cuenta(r)
+        if not otras:
+            return
+        f = self.filas[r].factura
+        cuenta = (f.concepto or "").strip()
+        gxx = (f.subclave or "").strip().upper() or None
+        texto_cuenta = f"{cuenta}{f' ({gxx})' if gxx else ''}"
+        origen = self.filas[r]
+
+        def poner():
+            # Por la fila de ahora: mientras el aviso estaba puesto se pudo
+            # ordenar la tabla o borrar una línea.
+            actual = next((i for i, x in enumerate(self.filas) if x is origen), -1)
+            if actual < 0:
+                return
+            self._poner_cuenta_al_proveedor(actual, cuenta, gxx, texto_cuenta)
+        self._avisar(
+            f"{f.nombre or 'Este proveedor'} tiene {len(otras)} línea(s) más "
+            f"en el lote con otra cuenta. ¿Ponerles también la {texto_cuenta}?",
+            INFO, deshacer=poner, segundos=30, boton="Poner")
+
+    def _poner_cuenta_al_proveedor(self, r, cuenta, gxx, texto_cuenta) -> None:
+        """La cuenta de la fila `r`, en el resto de facturas de su proveedor
+        (lo ha pedido la persona en el aviso). Se puede deshacer."""
+        antes = []
+        for otra in self._otras_del_proveedor_con_otra_cuenta(r):
+            registro = self.filas[otra]
+            # La línea a la vista y sus originales («por el total»).
+            facturas = list({id(x): x for x in
+                             (registro.factura, *(registro.get("fuentes") or ()))
+                             }.values())
+            antes.append((registro, registro["aviso"],
+                          [(x, x.concepto, x.subclave) for x in facturas]))
+            for x in facturas:
+                x.concepto, x.subclave = cuenta, gxx
+            # La cuenta la ha decidido una persona: sobra «cuenta propuesta».
+            registro["aviso"] = quitar_aviso_cuenta(registro["aviso"])
+            self.tabla.pintar(otra, registro, (C_CUENTA, C_GXX))
+        if not antes:
+            return
+        self._revalidar_todo()
+
+        def deshacer():
+            for registro, aviso, valores in antes:
+                for x, concepto, subclave in valores:
+                    x.concepto, x.subclave = concepto, subclave
+                registro["aviso"] = aviso
+                fila = next((i for i, x in enumerate(self.filas)
+                             if x is registro), -1)
+                if fila >= 0:
+                    self.tabla.pintar(fila, registro, (C_CUENTA, C_GXX))
+            self._revalidar_todo()
+            self._avisar("Deshecho: esas líneas vuelven a la cuenta que "
+                         "tenían.", INFO)
+        self._avisar(f"Cuenta {texto_cuenta} puesta en {len(antes)} línea(s) "
+                     "más de este proveedor.", EXITO, deshacer=deshacer)
 
     def _unificar_nombres_en_tabla(self, fila_editada: int | None = None) -> str:
         """Un NIF, un nombre en todo el lote. Al corregir el NIF de una
