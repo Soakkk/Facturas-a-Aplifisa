@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 
 from PySide6.QtCore import QObject, QThread, Signal
 
-from facturas_excel import ajustes, costes, escaner, imagen_hoja, updater
+from facturas_excel import ajustes, costes, escaner, imagen_hoja, tiempos, updater
 from facturas_excel.extraccion import Extractor, SinCredito
 from facturas_excel.pdf import Hojas
 from facturas_excel.procesar import detectar_cliente, preparar_lote
@@ -51,6 +52,9 @@ class Worker(QThread):
         self._consumo = []
         self._cerrojo_gasto = threading.Lock()
         self._gasto_apuntado = False
+        # Cuánto ha tardado el bloque y en qué (ver tiempos.py); None hasta
+        # que acaba.
+        self.tiempos = None
 
     def cancelar(self) -> None:
         """Al cerrar el programa (o vaciar el lote): no se dibujan más hojas,
@@ -80,6 +84,7 @@ class Worker(QThread):
             # entero (de 3 a 5 s) sin que Gemini empezara, con todas sus
             # imágenes en memoria; ahora en memoria solo están las que se
             # están leyendo, y la ventana no se para mientras.
+            crono = tiempos.Cronometro(self.rutas[0] if self.rutas else "")
             hojas = self._hojas = Hojas(
                 self.rutas, dpi=int(ajustes.leer('lectura_ppp', 150)))
             if not len(hojas):
@@ -121,10 +126,12 @@ class Worker(QThread):
                 if self._cancelado.is_set():
                     # Se está cerrando: ni se dibuja ni se pide.
                     return sin_imagen(idx, origen, pagina, NO_LEIDA_AL_CERRAR)
+                inicio = time.monotonic()
                 try:
                     # Con el cerrojo de MuPDF solo lo suyo; la foto de un
                     # escaneo se reduce fuera (pdf.hoja_a_jpg).
                     img = hojas.imagen(idx)
+                    crono.preparada(time.monotonic() - inicio)
                 except Exception as e:
                     if self._cancelado.is_set():
                         # Cancelar suelta el PDF aunque haya hojas esperando
@@ -145,8 +152,10 @@ class Worker(QThread):
                     # La imagen sí se queda, para leerla cuando haya saldo.
                     return idx, (a_disco(img), origen, pagina,
                                  sin_leer(img, origen, pagina))
+                inicio = time.monotonic()
                 try:
                     leido = extractor.extraer(img, origen, pagina)
+                    crono.leida(time.monotonic() - inicio, leido.modelo)
                     consumo.extend(leido.consumos or [(
                         leido.modelo, leido.tokens_entrada, leido.tokens_salida)])
                     datos = leido.crudo
@@ -157,6 +166,9 @@ class Worker(QThread):
                     sin_credito.append(str(e))
                     datos = sin_leer(img, origen, pagina)
                 except Exception as e:  # una factura ilegible no tumba el lote
+                    # Lo que se esperó por una hoja que no se leyó (los 90 s
+                    # de un tiempo agotado, dos veces) también es tiempo.
+                    crono.leida(time.monotonic() - inicio)
                     # Lo pagado por los intentos fallidos también cuenta.
                     consumo.extend(getattr(e, "consumos", []) or [])
                     # Sin nombre inventado: la hoja queda vacía y en rojo, con
@@ -184,6 +196,7 @@ class Worker(QThread):
                 # original o borra la parte (en Windows, abierto no se puede).
                 hojas.cerrar()
                 self._registrar_consumo(consumo)
+                self._apuntar_tiempos(crono, total, extractor)
 
             if sin_credito:
                 self.sin_credito = sin_credito[0]
@@ -196,6 +209,19 @@ class Worker(QThread):
             if hojas is not None:
                 hojas.cerrar()
             self.fallo.emit(str(e))
+
+    def _apuntar_tiempos(self, crono, hojas: int, extractor) -> None:
+        """Los tiempos del bloque, a lecturas.log y para la barra de estado.
+        Medir no puede estropear una lectura: si falla, no se apunta."""
+        try:
+            if self._cancelado.is_set():
+                return          # un bloque a medias no dice nada de Gemini
+            self.tiempos = crono.resumen(
+                hojas, getattr(extractor, "reintentos", None),
+                sin_leer=len(self.fallos))
+            tiempos.apuntar(self.tiempos)
+        except Exception:
+            pass
 
     def _registrar_consumo(self, consumo) -> None:
         """Lo gastado en Gemini, con los tokens reales de cada respuesta."""

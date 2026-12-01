@@ -432,6 +432,14 @@ class Extractor:
         self._sin_cuota = ""
         # Al cerrar el programa no se espera a Google: se deja de pedir.
         self.cancelado = threading.Event()
+        # Peticiones que ha habido que repetir, por motivo (429, 503, timeout
+        # o JSON roto): son esperas que nadie ve; van a lecturas.log.
+        self.reintentos: dict = {}
+        self._cerrojo_reintentos = threading.Lock()
+
+    def _contar_reintento(self, clase: str) -> None:
+        with self._cerrojo_reintentos:
+            self.reintentos[clase] = self.reintentos.get(clase, 0) + 1
 
     def _pausar(self, segundos: float) -> None:
         with self._cerrojo:
@@ -475,6 +483,7 @@ class Extractor:
                         + "): esta hoja no se ha leído. Vuelva a cargarla "
                         "más tarde.")
                     raise DemasiadasPeticiones(self._sin_cuota) from e
+                self._contar_reintento("429")
                 self._pausar(_segundos_de_espera(e, vez))
 
     # ------------------------------------------------------------ llamadas
@@ -520,13 +529,18 @@ class Extractor:
                 if _es_timeout(e):
                     # Un tiron de red se reintenta una vez; si vuelve a
                     # colgarse, esta pagina se marca y el lote sigue.
+                    self._contar_reintento("timeout")
                     if intento == 0:
                         continue
                     raise TiempoAgotado(
                         f"Gemini no contestó en {TIEMPO_LIMITE} segundos "
                         f"(se intentó dos veces).") from e
                 if "503" in msg or "unavailable" in msg:
-                    time.sleep(2 * (intento + 1))
+                    self._contar_reintento("503")
+                    if intento < 2:
+                        # Tras el último intento no se espera: no hay otro
+                        # (eran 6 segundos parados por hoja para nada).
+                        time.sleep(2 * (intento + 1))
                     continue
                 raise
         raise ultimo
@@ -565,6 +579,7 @@ class Extractor:
             datos = _parse_json_tolerante(ultimo_texto)
             if isinstance(datos, dict):
                 return datos, (real or modelo), consumos
+            self._contar_reintento("json")
             if _cortada_por_el_tope(resp):
                 tope = MAX_TOKENS_AMPLIADO
         raise ErrorLectura(

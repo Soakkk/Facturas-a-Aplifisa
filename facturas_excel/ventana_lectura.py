@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from facturas_excel import (
-    almacen, archivo, costes, imagen_hoja, muestras_revision, sesion,
+    almacen, archivo, costes, imagen_hoja, muestras_revision, sesion, tiempos,
 )
 from facturas_excel.banda_avisos import AVISO, ERROR, INFO
 from facturas_excel.claves import leer_api_key
@@ -238,7 +238,8 @@ class LecturaMixin:
                 self.lbl_estado.setText(
                     f"Cola terminada: {procesados} bloque(s) procesado(s)."
                     + (f" {fallidos} no se pudieron leer (ver el aviso)."
-                       if pendientes else ""))
+                       if pendientes else "")
+                    + self._texto_tiempos_cola())
                 if pendientes:
                     self._volver_a_ofrecer_fallidos()
             # Lo dudoso se señala en el documento mientras se revisa lo demás.
@@ -1051,7 +1052,24 @@ class LecturaMixin:
         # La muestra de revisión, con la de cada poco (la revisión del lote
         # ya la ha pedido): no una foto entera del lote por cada bloque.
         self._avisar_paginas_no_leidas(worker)
+        self._guardar_tiempos(worker)
         self._iniciar_siguiente_cola()
+
+    def _guardar_tiempos(self, worker) -> None:
+        """Lo que tardó el bloque recién leído, para decirlo al acabar la cola."""
+        resumen = getattr(worker, "tiempos", None)
+        if resumen:
+            if not hasattr(self, "_tiempos_cola"):
+                self._tiempos_cola = []
+            self._tiempos_cola.append(resumen)
+
+    def _texto_tiempos_cola(self) -> str:
+        """« 25 hojas en 48 s (Gemini 1,8 s/hoja).» de lo leído en esta cola
+        y, si Gemini ha ido lento, que no es el programa. Se dice una vez."""
+        resumenes = getattr(self, "_tiempos_cola", [])
+        self._tiempos_cola = []
+        texto = tiempos.texto_estado(resumenes)
+        return f" {texto}" if texto else ""
 
     @staticmethod
     def _quitar_aviso_conflicto(pr, mensaje: str) -> None:
