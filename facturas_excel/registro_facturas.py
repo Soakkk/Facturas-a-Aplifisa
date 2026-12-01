@@ -627,9 +627,12 @@ def del_ejercicio(cliente_nif: str, ejercicio: int, cliente_nombre: str = "",
                                          str(f.get("num_factura") or "")))
 
 
-def consultar(texto: str = "", ejercicio: Optional[int] = None,
-              limite: int = 2000) -> List[dict]:
-    """Búsqueda libre por proveedor/cliente, NIF, número o importe."""
+# Cuántas enseña «Registro» como mucho: con más, la ventana tardaba.
+LIMITE_CONSULTA = 2000
+
+
+def _donde(texto: str, ejercicio: Optional[int]) -> Tuple[str, list]:
+    """El «WHERE …» (o nada) de una búsqueda libre, con sus valores."""
     condiciones, valores = [], []
     if ejercicio:
         condiciones.append("ejercicio = ?")
@@ -652,16 +655,36 @@ def consultar(texto: str = "", ejercicio: Optional[int] = None,
             "OR UPPER(COALESCE(cliente_nombre,'')) LIKE ? OR cliente LIKE ?"
             + extra + ")")
         valores += [like] * 5 + ([numero, numero] if numero is not None else [])
-    sql = "SELECT * FROM facturas"
-    if condiciones:
-        sql += " WHERE " + " AND ".join(condiciones)
-    sql += " ORDER BY ejercicio DESC, cliente, tipo, fecha LIMIT ?"
+    return (" WHERE " + " AND ".join(condiciones) if condiciones else ""), valores
+
+
+def consultar(texto: str = "", ejercicio: Optional[int] = None,
+              limite: Optional[int] = None) -> List[dict]:
+    """Búsqueda libre por proveedor/cliente, NIF, número o importe (como
+    mucho `limite`, LIMITE_CONSULTA si no se dice: ver `contar`)."""
+    if limite is None:
+        limite = LIMITE_CONSULTA
+    donde, valores = _donde(texto, ejercicio)
+    sql = ("SELECT * FROM facturas" + donde
+           + " ORDER BY ejercicio DESC, cliente, tipo, fecha LIMIT ?")
     valores.append(int(limite))
     try:
         with _con() as con:
             return [_info(f) for f in con.execute(sql, valores).fetchall()]
     except sqlite3.Error:
         return []
+
+
+def contar(texto: str = "", ejercicio: Optional[int] = None) -> int:
+    """Cuántas facturas casan con esa búsqueda, sin el tope de `consultar`:
+    para decir «se muestran 2000 de N» en vez de cortar sin avisar."""
+    donde, valores = _donde(texto, ejercicio)
+    try:
+        with _con() as con:
+            return con.execute("SELECT COUNT(*) FROM facturas" + donde,
+                               valores).fetchone()[0]
+    except sqlite3.Error:
+        return 0
 
 
 def _pares_cliente() -> List[Tuple[str, str]]:

@@ -118,6 +118,10 @@ class Factura:
     # recargo), aunque sea la misma que se leyó, para darla por buena: ya no
     # es la suma leída y se compara con base×% o con la suma por líneas.
     iva_a_mano: bool = False
+    # Cuándo salió hacia Aplifisa desde ESTE lote (el momento que quedó en el
+    # registro, 1.26.4): mientras coincida, no se avisa «ya exportada en otro
+    # lote» de lo que se acaba de exportar. Vacío: no se ha exportado aquí.
+    exportada_en_lote: str = ""
     requiv_a_mano: bool = False
     # (con varios tipos de IVA, esta fila es solo UNA parte: su base no puede
     #  cuadrar ella sola con el total impreso, que es el de la factura entera)

@@ -7,7 +7,7 @@ una celda, dice qué dato de la factura ha cambiado (`valor_de_celda`).
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QHeaderView, QTableWidget,
     QTableWidgetItem,
@@ -561,9 +561,15 @@ class TablaFacturas(QTableWidget):
                 continue
             # QColor() se veía negro en algunos estilos de Windows. El rol
             # vacío permite que Qt vuelva a pintar el fondo normal/alterno y
-            # el color de texto definido por el tema.
-            item.setData(Qt.BackgroundRole, None)
-            item.setData(Qt.ForegroundRole, None)
+            # el color de texto definido por el tema. Solo se vacía el que
+            # tenga algo, y nunca con None: PySide6 6.12 le resta una
+            # referencia a None en cada llamada y, tras unos miles de celdas,
+            # el programa se cerraba de golpe («none_dealloc»).
+            # (Un QBrush() vacío deja el rol sin dato, igual que antes.)
+            if item.data(Qt.BackgroundRole) is not None:
+                item.setBackground(QBrush())
+            if item.data(Qt.ForegroundRole) is not None:
+                item.setForeground(QBrush())
             fuente = item.font()
             fuente.setBold(False)
             item.setFont(fuente)

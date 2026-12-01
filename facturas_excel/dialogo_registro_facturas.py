@@ -121,8 +121,18 @@ class DialogoRegistroFacturas(QDialog):
                 self.tabla.setItem(r, c, item)
         self.tabla.setSortingEnabled(True)
         partes = [f"{n} {e.lower()}" for e, n in sorted(cuenta.items())]
+        # Con el tope justo, puede haber más: se cuenta y se dice (antes se
+        # cortaba en 2000 sin avisar y parecía que no había más).
+        cortado = ""
+        if len(self.filas) >= registro_facturas.LIMITE_CONSULTA:
+            total = registro_facturas.contar(
+                self.buscar.text(), self.ejercicio.currentData())
+            if total > len(self.filas):
+                cortado = (f"Se muestran {len(self.filas)} de {total}: acote "
+                           "la búsqueda. ")
         self.resumen.setText(
-            f"{len(self.filas)} factura(s)" + (": " + ", ".join(partes) if partes else "")
+            cortado + f"{len(self.filas)} factura(s)"
+            + (": " + ", ".join(partes) if partes else "")
             if self.filas else "No hay facturas que coincidan.")
 
     def _actual(self):

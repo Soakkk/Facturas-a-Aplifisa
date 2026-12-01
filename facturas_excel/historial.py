@@ -34,6 +34,22 @@ def registrar(cliente_nif: str, facturas_por_tipo: Dict[str, Iterable],
                               cliente_nombre, cuando, leidas_en)
 
 
+def de_este_lote(f, info: Optional[dict]) -> bool:
+    """Si la exportación apuntada de esta factura es la que se hizo desde el
+    lote en el que está (ver Factura.exportada_en_lote). La misma factura
+    leída otra vez, o exportada después desde otro lote, no lo es."""
+    marca = getattr(f, "exportada_en_lote", "")
+    return bool(marca and info and info.get("exportada_en") == marca)
+
+
+def texto_exportada_aqui(info: dict) -> str:
+    """Lo que se añade a la ayuda del estado de una línea ya exportada desde
+    su lote: se dice, pero no es un aviso."""
+    archivo = f" en {info['archivo']}" if info.get("archivo") else ""
+    return (f"\nExportada a Aplifisa desde este lote el "
+            f"{info.get('exportada', '?')}{archivo}.")
+
+
 def texto_aviso(info: dict) -> str:
     archivo = f" en {info['archivo']}" if info.get("archivo") else ""
     return (f"YA EXPORTADA el {info.get('exportada', '?')}{archivo}: esta "

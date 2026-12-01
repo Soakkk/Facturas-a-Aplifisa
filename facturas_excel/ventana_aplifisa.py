@@ -11,7 +11,7 @@ import traceback
 
 from collections import Counter
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
@@ -261,6 +261,30 @@ class AplifisaMixin:
                 por_tipo[self._tipo_fila(fila)].append(f)
         return por_tipo, excluidas, errores, pendientes_revision
 
+    def _en_orden_del_escaneo(self, facturas):
+        """Las facturas por bloque y, dentro de él, por hoja de origen: el
+        orden en que se leyeron, esté como esté ordenada la tabla.
+
+        «En el orden del PDF escaneado» sacaba el Excel en el orden de la
+        tabla: con ella ordenada por una columna, el apunte nº 3 ya no era la
+        hoja 3 (y las líneas de una factura con varios tipos de IVA se
+        separaban). Lo que no viene de ningún bloque se queda detrás, como
+        estaba."""
+        sitio = {}
+        for b, bloque in enumerate(self._bloques):
+            for h, (_png, pr) in enumerate(bloque.get("procesadas") or []):
+                for n, f in enumerate(pr.facturas):
+                    sitio.setdefault(id(f), (0, b, h, n))
+        # Una línea «por el total» es una copia: va donde sus originales.
+        for fila in self.filas:
+            if id(fila.factura) not in sitio:
+                de_origen = [sitio[id(x)] for x in fila.fuentes if id(x) in sitio]
+                if de_origen:
+                    sitio[id(fila.factura)] = min(de_origen)
+        return [f for _i, f in sorted(
+            enumerate(facturas),
+            key=lambda par: (sitio.get(id(par[1]), (1,)), par[0]))]
+
     def _lineas_texto(self, pares, detalle=None) -> str:
         """«· Línea 3: F-12 de PROVEEDOR» de las primeras ocho."""
         lineas = "\n".join(
@@ -298,7 +322,10 @@ class AplifisaMixin:
         caja.setIcon(QMessageBox.Warning)
         caja.setWindowTitle("Facturas ya exportadas")
         caja.setText(
-            (f"{len(ya)} línea(s) ya salieron hacia Aplifisa en otro lote."
+            (f"{len(ya)} línea(s) ya salieron hacia Aplifisa"
+             + (" desde este mismo lote." if all(
+                 self.filas[fila].get("exportada_aqui") for fila, _f in ya)
+                else " en otro lote.")
              if nuevas else
              f"Todas las líneas del lote ({len(ya)}) ya salieron hacia "
              "Aplifisa.")
@@ -481,6 +508,10 @@ class AplifisaMixin:
         dialogo_orden.recordar()
         orden = dialogo_orden.orden()
         for tipo in por_tipo:
+            if orden == ORDEN_PDF:
+                # La tabla puede estar ordenada por una columna: el Excel va
+                # como se escaneó, no como se esté viendo ahora.
+                por_tipo[tipo] = self._en_orden_del_escaneo(por_tipo[tipo])
             por_tipo[tipo] = ordenar_para_exportar(por_tipo[tipo], orden)
         problemas_export = []      # lo que no cuadre entre archivo y pantalla
         resumen_archivos = []      # (ruta, lineas, totales) para enseñarlo
@@ -607,7 +638,7 @@ class AplifisaMixin:
         # factura, la copia del Excel y el expediente) se pone al día después,
         # en un hilo aparte, y al acabar este mismo aviso se completa con lo
         # archivado (como cuando se hacía todo seguido).
-        self._avisar(aviso, EXITO, segundos=0)
+        self._avisar(aviso, EXITO, segundos=0, del_lote=True)
 
         def al_terminar(texto_archivo: str, problemas: bool) -> None:
             self._avisar_archivo(aviso, texto_archivo, problemas)
@@ -617,7 +648,8 @@ class AplifisaMixin:
                                        al_terminar=al_terminar)
         except Exception as error:
             registro_errores.apuntar(traceback.format_exc())
-            self._avisar(aviso + texto_fallo_archivo(error), EXITO, segundos=0)
+            self._avisar(aviso + texto_fallo_archivo(error), EXITO, segundos=0,
+                         del_lote=True)
 
     def _estimacion_directa_al_exportar(self) -> bool | None:
         """Si los apuntes de este cliente van a Aplifisa como «IRPF/IVA»
@@ -661,7 +693,7 @@ class AplifisaMixin:
             return
         historial = getattr(getattr(self, "banda", None), "historial", [])
         if problemas or (historial and historial[-1] is aviso):
-            self._avisar(aviso + texto_archivo, EXITO, segundos=0)
+            self._avisar(aviso + texto_archivo, EXITO, segundos=0, del_lote=True)
         else:
             self.lbl_estado.setText(" ".join(texto_archivo.split("\n")).strip())
 
@@ -671,10 +703,13 @@ class AplifisaMixin:
         Si no se puede (base bloqueada, disco lleno…), se dice bien claro: sin
         ese apunte, al volver a cargar esas facturas no saldría «ya
         exportada» y se podrían meter dos veces en Aplifisa."""
+        momento = datetime.now()
         try:
             historial.registrar(getattr(self, "_cliente_nif", ""), exportadas,
                                 rutas_por_tipo, getattr(self, "_cliente_nombre", ""),
+                                cuando=momento,
                                 leidas_en=self._momentos_de_lectura())
+            self._marcar_exportadas_aqui(exportadas, momento)
             return ""
         except historial.NoApuntado as error:
             cuantas = sum(len(v) for v in exportadas.values())
@@ -687,6 +722,24 @@ class AplifisaMixin:
                 f"vez. El detalle queda en {registro_errores.FICHERO}.")
             return ("\nOJO: no se ha podido apuntar en el registro que estas "
                     "facturas ya se exportaron: no las exporte otra vez.")
+
+    def _marcar_exportadas_aqui(self, exportadas, momento) -> None:
+        """Lo que acaba de salir en el Excel salió de ESTE lote: cada factura
+        se queda con el momento de su exportación (va con la sesión).
+
+        Sin esto, nada más exportar todas las líneas pasaban a ámbar con
+        «YA EXPORTADA… en otro lote» y el lote, de «Todas listas» a «Faltan
+        N», cuando era este mismo. Si la factura aparece en OTRO lote (otra
+        lectura) o se exporta después desde otro, el momento no coincide y
+        se avisa como siempre (ver historial.de_este_lote)."""
+        marca = momento.isoformat(timespec="seconds")
+        dentro = {id(f) for facturas in exportadas.values() for f in facturas}
+        for fila in self.filas:
+            if id(fila.factura) in dentro:
+                # También sus líneas originales («por el total»): la línea a
+                # la vista se rehace desde ellas.
+                for f in (fila.factura, *fila.fuentes):
+                    f.exportada_en_lote = marca
 
     @staticmethod
     def _retirar_excel_fallidos(rutas, borrar: bool) -> str:
