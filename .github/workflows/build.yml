@@ -29,9 +29,11 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Instalar dependencias
+        # Versiones exactas (como en requirements.txt): que una librería
+        # nueva no cambie el resultado sin que nadie haya tocado el programa.
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest==9.2.0
       - name: Ejecutar pruebas
         env:
           QT_QPA_PLATFORM: offscreen
@@ -57,7 +59,7 @@ jobs:
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8
       - name: Compilar aplicación
         run: pyinstaller --noconfirm --clean FacturasAplifisa.spec
       - name: Construir instalador
