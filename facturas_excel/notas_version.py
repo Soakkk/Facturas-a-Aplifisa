@@ -6,6 +6,32 @@ from . import ajustes
 
 
 NOTAS = {
+    "1.26.4": """
+<h2>Novedades de la versión 1.26.4: arreglos de la tabla antes de la campaña</h2>
+<ul>
+  <li><b>Con un filtro o una búsqueda puestos, solo se toca lo que se ve.</b>
+      Antes, al seleccionar todo (Ctrl+A) y pulsar «Eliminar» o «Marcar
+      revisada», también caían las facturas ocultas por el filtro.</li>
+  <li><b>«En el orden del PDF escaneado» es ya el orden de las hojas</b>,
+      aunque haya ordenado la tabla pulsando en una columna.</li>
+  <li><b>Después de exportar, el lote queda como «exportado»</b> («3 de 3
+      exportadas»), no en ámbar con «Faltan 3». Si vuelve a exportarlo, el
+      programa sigue preguntando antes, como siempre.</li>
+  <li><b>Una sociedad de transportes ya no tiene todas sus ventas en
+      ámbar</b> por «ingreso de transportista sin IRPF»: ese aviso es solo
+      para autónomos.</li>
+  <li><b>«Vaciar todo» quita también el aviso de la exportación</b> del
+      cliente anterior, que se quedaba arriba.</li>
+  <li><b>El «Registro» avisa cuando no lo enseña todo</b>: «Se muestran 2000
+      de 3500: acote la búsqueda».</li>
+  <li><b>Cancelar la pregunta del recargo de equivalencia</b> ya no deja
+      decidido el régimen del cliente: se le vuelve a preguntar en el
+      siguiente lote.</li>
+  <li><b>Por dentro:</b> el programa se compila siempre con las mismas
+      versiones probadas de sus piezas, para que una actualización no salga
+      rota por un cambio ajeno.</li>
+</ul>
+""",
     "1.26.3": """
 <h2>Novedades de la versión 1.26.3: facturas emitidas que salían como gastos</h2>
 <ul>
