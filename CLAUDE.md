@@ -22,24 +22,37 @@ usar. Trabajar sobre código viejo es la forma más rápida de tirar horas.
 
 ## Al publicar
 
-Usa `scripts/publicar.py`, que hace todo esto en orden y se planta si algo falla:
+Nunca se sube directamente a `master`. El camino es siempre el mismo:
 
-```bash
-.venv\Scripts\python scripts\publicar.py "resumen del cambio"
-```
+1. **Rama** propia con el cambio (y la versión subida en
+   `facturas_excel/__init__.py`, su entrada en `notas_version.py` y en
+   `config/pendientes.md`). Las pruebas, pasadas antes de subirla.
+2. **PR** contra `master`. El CI (Python 3.12 en Windows, con las versiones
+   exactas de `requirements.txt`) pasa las pruebas en cada PR.
+3. **Squash** del PR en `master` cuando el CI esté en verde.
+4. En GitHub: **Actions → «Pruebas y ejecutable Windows» → Run workflow**,
+   sobre `master`, con **`publicar` marcado**. Vuelve a pasar las pruebas,
+   compila el instalador, crea la etiqueta `vX.Y.Z` con la versión de
+   `__init__.py` y publica la release. El programa instalado se actualiza
+   solo con ella.
 
-Comprueba el trabajo del otro, se pone encima, pasa los tests, **elige el
-siguiente número de versión libre** (mirando las etiquetas que ya hay en
-GitHub), etiqueta y sube. El CI compila el instalador y publica la release.
+El propio CI se niega a publicar desde otra rama que no sea `master` o si la
+etiqueta de esa versión ya existe (entonces hay que subir la versión).
 
-Nunca a mano, y **nunca `git push --force`**: aquí solo hay una rama y forzar
-borra el trabajo del otro sin avisar.
+Ya no hay scripts de publicación en el repositorio (`scripts/publicar.py` y
+`scripts/release.py` se quitaron en la 1.26.4: subían a `master` a mano y con
+`git add -A`). Nunca a mano, y **nunca `git push --force`**, ni sobre `master`
+ni sobre etiquetas: borra el trabajo del otro sin avisar.
+
+Las librerías van con **versión exacta** en `requirements.txt` (y `pytest` y
+`pyinstaller` en `.github/workflows/build.yml`). Para subir una: cambiarla
+ahí, pasar las pruebas y probar el instalador; no se sube «porque ha salido».
 
 ## Reglas que no se saltan
 
 1. **Nunca `--force`** en push, ni sobre `master` ni sobre etiquetas.
 2. **Un número de versión, una release.** Si la que ibas a usar ya existe en
-   GitHub, coge la siguiente. `publicar.py` lo hace solo.
+   GitHub, coge la siguiente (el CI no deja publicar una etiqueta repetida).
 3. **Los tests se pasan antes de publicar**, no después:
    `.venv\Scripts\python -m pytest tests\ -q`.
 4. **Nada de nombres, NIF ni importes de clientes reales** en el código ni en
@@ -50,7 +63,10 @@ borra el trabajo del otro sin avisar.
 
 ## Cómo está montado
 
-- **Entorno**: `.venv` con Python 3.11 (el `python` del sistema es un 3.7 viejo).
+- **Entorno**: `.venv` con Python 3.11 (el `python` del sistema es un 3.7
+  viejo); el CI y el instalador van con Python 3.12. Las librerías, las de
+  `requirements.txt` (PySide6 6.12 no funciona con Python 3.11: por eso el
+  fichero pone la 6.11.3 para el `.venv` y la 6.12.0 para el instalador).
 - **Interfaz**: PySide6. `app.py` monta la ventana; el trabajo está repartido
   en `ventana_lectura.py` (cola y Gemini), `ventana_archivo.py` (escanear,
   recoger, expedientes), `ventana_aplifisa.py` (exportar y cuadrar),

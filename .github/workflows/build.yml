@@ -23,6 +23,16 @@ jobs:
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
+      - name: Comprobar que se puede publicar
+        # A mano con «publicar»: solo desde master y solo una versión nueva.
+        # Desde otra rama se publicaba código sin fusionar, y con la etiqueta
+        # ya puesta se cambiaba el instalador de una release existente.
+        if: github.event_name == 'workflow_dispatch' && inputs.publicar
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/master') { throw "Solo se publica desde master (esto es $env:GITHUB_REF)." }
+          $v = (Select-String -Path facturas_excel/__init__.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if (git ls-remote --tags origin "refs/tags/v$v") { throw "La etiqueta v$v ya existe: suba la versión en facturas_excel/__init__.py." }
       - name: Instalar Python
         uses: actions/setup-python@v5
         with:
@@ -90,7 +100,9 @@ jobs:
         # entonces se crea la etiqueta con la versión de __init__.py sobre el
         # commit ejecutado (desde la nube no siempre se puede subir la etiqueta
         # con git). El programa instalado se actualiza solo con esta release.
-        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publicar)
+        # (Solo desde master y con versión nueva: ver «Comprobar que se puede
+        # publicar», en las pruebas.)
+        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publicar && github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || steps.version.outputs.tag }}
