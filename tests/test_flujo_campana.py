@@ -692,3 +692,16 @@ def test_el_resto_del_aviso_guardado_se_conserva():
     assert not any("Rol emisor" in m for m in mensajes)
     assert ("Cuenta 622 propuesta por palabras clave: compruebe el concepto."
             in mensajes)
+
+
+def test_la_cuenta_se_ofrece_aunque_no_se_haya_podido_recordar(monkeypatch):
+    # Ofrecerla para el lote no depende de que se guarde para el proveedor.
+    monkeypatch.setattr(modulo_app, "recordar_cuenta_proveedor",
+                        lambda *a, **k: False)
+    v = _ventana([_factura("F-1"), _factura("F-2")])
+    v.tabla.item(0, C_CUENTA).setText("628")
+    # A medias (la 628 sin su subclave) todavía no se ofrece.
+    assert v.banda.isHidden() or v.banda.btn_deshacer.text() != "Poner"
+    v.tabla.item(0, C_GXX).setText("G16")
+    assert v.banda.btn_deshacer.text() == "Poner"
+    assert "1 línea(s) más" in v.banda.lbl.text()

@@ -3108,7 +3108,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._revalidar_todo()
         if aviso:
             self.lbl_estado.setText(aviso)  # despues: _resumen pisa la barra
-        if oferta_cuenta is not None and aviso:
+        if oferta_cuenta is not None:
             self._ofrecer_cuenta_al_proveedor(oferta_cuenta)
 
     def _on_tipo_cambiado(self, control) -> None:
@@ -3190,14 +3190,17 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         más en el lote con otra cuenta, se ofrece ponérsela también (con un
         taco de cuarenta tiques del mismo sitio había que ir una a una). No
         se hace solo: una gasolinera puede traer gasóleo y lavados."""
-        if r >= len(self.filas):
-            return
-        otras = self._otras_del_proveedor_con_otra_cuenta(r)
-        if not otras:
+        if r >= len(self.filas) or self._tipo_fila(r) != "gasto":
             return
         f = self.filas[r].factura
         cuenta = (f.concepto or "").strip()
         gxx = (f.subclave or "").strip().upper() or None
+        # A medio escribir (la cuenta sin su subclave todavía) no se ofrece.
+        if not es_valido(cuenta, gxx):
+            return
+        otras = self._otras_del_proveedor_con_otra_cuenta(r)
+        if not otras:
+            return
         texto_cuenta = f"{cuenta}{f' ({gxx})' if gxx else ''}"
         origen = self.filas[r]
 
