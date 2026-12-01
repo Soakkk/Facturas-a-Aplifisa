@@ -1306,6 +1306,16 @@ class LecturaMixin:
         if not anteriores or not nif or nif in anteriores:
             return
         previo = next(b for b in self._bloques[:-1] if b["nif"])
+        if self._otros_clientes_exportados(nif):
+            # Lo anterior ya salió entero hacia Aplifisa: lo normal es que
+            # se haya empezado con el cliente siguiente sin vaciar antes.
+            self._avisar(
+                f"Este bloque es de otro cliente: {nombre or '?'} ({nif}). Lo "
+                f"anterior, de {previo['cliente'] or '?'}, ya está exportado "
+                "y archivado.", INFO,
+                deshacer=lambda: self._empezar_lote_con(nif), segundos=0,
+                boton=f"Empezar lote nuevo con {nombre or nif}", del_lote=True)
+            return
         # En la banda: una ventana aquí paraba la cola mientras estaba
         # abierta (y con otro bloque llegando, el programa se cerraba).
         self._avisar(

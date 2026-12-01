@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from facturas_excel import ajustes, archivo, escaner, historial
 from facturas_excel import errores as registro_errores
@@ -426,6 +426,18 @@ class AplifisaMixin:
         return (Counter(ejercicios).most_common(1)[0][0]
                 if ejercicios else date.today().year)
 
+    def _periodo_del_excel(self, facturas, ejercicio: int) -> str:
+        """El periodo para el nombre del Excel: el trimestre del lote (el
+        del selector «Periodo»; una factura suelta de otro trimestre no lo
+        cambia) o, si el lote es de varios, el rango de los que lleva."""
+        periodo = getattr(self, "_periodo_lote", None)
+        if periodo is not None and periodo.es_trimestre:
+            return archivo.etiqueta_periodo(periodo.ejercicio, [periodo.trimestre])
+        fechas = [fecha_de(f.fecha) for f in facturas]
+        return archivo.etiqueta_periodo(
+            ejercicio, [(d.month - 1) // 3 + 1 for d in fechas
+                        if d and d.year == ejercicio])
+
     def _exportar_todo(self):
         """Genera en una sola operación los Excel de gastos e ingresos."""
         # Si aún se está guardando el archivo de la exportación anterior, se
@@ -456,6 +468,22 @@ class AplifisaMixin:
         clientes = {b.get("nif") or b.get("cliente") for b in self._bloques
                     if b.get("nif") or b.get("cliente")}
         if len(clientes) > 1:
+            nif = getattr(self, "_cliente_nif", "")
+            if self._otros_clientes_exportados(nif):
+                # Lo del cliente anterior ya salió: no es un lío de clientes
+                # mezclados, es que no se vació antes de seguir.
+                nombre = getattr(self, "_cliente_nombre", "") or nif
+                if QMessageBox.question(
+                        self, "Hay varios clientes",
+                        "En el lote quedan las facturas del cliente anterior, "
+                        "que ya están exportadas y archivadas.\n\n¿Las quito "
+                        f"de la pantalla y empiezo un lote nuevo con {nombre}? "
+                        "(Siguen en el registro y en su archivo.) Después, "
+                        "pulse «Exportar» otra vez.",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.Yes) == QMessageBox.Yes:
+                    self._empezar_lote_con(nif)
+                return
             QMessageBox.critical(
                 self, "Hay varios clientes",
                 "No se puede crear un Excel con bloques de clientes distintos. "
@@ -530,8 +558,11 @@ class AplifisaMixin:
                     continue
                 nombre = "el Excel de " + ("gastos" if tipo == "gasto" else "ingresos")
                 ejercicio = self._ejercicio_exportacion(por_tipo[tipo])
-                propia = archivo.ruta_excel_consolidado(
-                    cliente_archivo, ejercicio, tipo)
+                # Con el periodo en el nombre: «GASTOS_4T-2026_<cliente>».
+                propia = archivo.excel_con_periodo(
+                    archivo.ruta_excel_consolidado(
+                        cliente_archivo, ejercicio, tipo),
+                    self._periodo_del_excel(por_tipo[tipo], ejercicio))
                 # Nunca se pisa el Excel de una exportación anterior (puede
                 # estar abierto o sin importar): el nuevo lleva «_2», «_3»…
                 ruta = archivo.excel_sin_pisar(propia)
@@ -588,10 +619,9 @@ class AplifisaMixin:
                 + "\n\nNo se ha exportado nada." + apartados)
             return
 
-        temporales_eliminados = sum(
-            len(archivo.eliminar_excel_temporales(cliente_archivo, tipo))
-            for tipo in tipos_exportados
-        )
+        # Los Excel por partes de versiones antiguas, si queda alguno.
+        for tipo in tipos_exportados:
+            archivo.eliminar_excel_temporales(cliente_archivo, tipo)
         # Solo con el Excel ya verificado: se recuerda lo exportado (para
         # avisar si vuelve a aparecer) y se aprenden sus NIF, ya revisados.
         exportadas = {t: por_tipo[t] for t in tipos_exportados}
@@ -608,40 +638,42 @@ class AplifisaMixin:
             fallo = texto_fallo_archivo(error)
         self._perfil_columnas = (None,)      # el registro ha cambiado
         self._revalidar_todo()
-        detalle = "\n".join(
-            f"  · {os.path.basename(ruta)}: {lineas} línea(s), "
-            f"base {eur(t['base_iva'])}, "
-            f"IVA {eur(t['cuota_iva'])}"
+        # Corto: lo que hay que saber para importarlo (qué Excel, cuánto
+        # suma y dónde está). Lo demás solo se dice si ha pasado.
+        detalle = " y ".join(
+            f"«{os.path.basename(ruta)}» ({lineas} línea(s) · "
+            f"base {eur(t['base_iva'])} · IVA {eur(t['cuota_iva'])})"
             for ruta, lineas, t in resumen_archivos)
-        carpetas = "\n".join(
-            f"  · {carpeta}" for carpeta in sorted({
-                os.path.dirname(ruta) for ruta, _lineas, _totales in resumen_archivos
-            }))
+        carpetas = sorted({os.path.dirname(ruta)
+                           for ruta, _lineas, _totales in resumen_archivos})
+        en_escritorio = all(
+            os.path.normcase(os.path.abspath(carpeta))
+            == os.path.normcase(os.path.abspath(escritorio()))
+            for carpeta in carpetas)
         aviso = (
-            f"Exportación terminada y comprobada. Excel consolidados preparados para Aplifisa:\n\n{detalle}\n\n"
-            f"Guardados en el Escritorio:\n{carpetas}\n\n"
-            + ("En el orden del PDF escaneado.\n" if orden == ORDEN_PDF
-               else "Por fecha de factura.\n")
-            + f"{tipo_operacion}.\n"
+            f"Exportación terminada y comprobada: {detalle}, "
+            + ("en el Escritorio" if en_escritorio else "en " + ", ".join(carpetas))
+            + ". Falta importarlo en Aplifisa.\n"
+            + f"{tipo_operacion}."
             + "".join(
-                f"Ya había un «{os.path.basename(propia)}» en el Escritorio y "
-                f"no se ha tocado: el nuevo es «{os.path.basename(ruta)}».\n"
+                f"\nYa había un «{os.path.basename(propia)}» en el Escritorio y "
+                f"no se ha tocado: el nuevo es «{os.path.basename(ruta)}»."
                 for propia, ruta in numerados)
-            + (f"Duplicadas, no exportadas: {len(excluidas)} línea(s).\n"
+            + (f"\nDuplicadas, no exportadas: {len(excluidas)} línea(s)."
                if excluidas else "")
-            + (f"Eliminados {temporales_eliminados} Excel temporales de partes.\n"
-               if temporales_eliminados else "")
-            + "Comprobado: lo escrito en los archivos coincide con lo que ve "
-              "en pantalla, línea por línea. No se han creado Excel parciales."
             + sin_apuntar + fallo)
+        botones = self._botones_de_exportacion(rutas_por_tipo)
         # El Excel está listo: se dice ya. El archivo del cliente (un PDF por
         # factura, la copia del Excel y el expediente) se pone al día después,
         # en un hilo aparte, y al acabar este mismo aviso se completa con lo
         # archivado (como cuando se hacía todo seguido).
-        self._avisar(aviso, EXITO, segundos=0, del_lote=True)
+        self._archivo_al_dia = False
+        self._avisar(aviso, EXITO, segundos=0, del_lote=True, botones=botones)
 
         def al_terminar(texto_archivo: str, problemas: bool) -> None:
-            self._avisar_archivo(aviso, texto_archivo, problemas)
+            # Con el archivo al día, «Siguiente cliente» ya no pregunta.
+            self._archivo_al_dia = not problemas
+            self._avisar_archivo(aviso, texto_archivo, problemas, botones)
         try:
             # Los duplicados no van al Excel ni tienen PDF propio: su original sí.
             self._archivar_exportacion(exportadas, rutas_por_tipo,
@@ -649,7 +681,30 @@ class AplifisaMixin:
         except Exception as error:
             registro_errores.apuntar(traceback.format_exc())
             self._avisar(aviso + texto_fallo_archivo(error), EXITO, segundos=0,
-                         del_lote=True)
+                         del_lote=True, botones=botones)
+
+    def _botones_de_exportacion(self, rutas_por_tipo) -> list:
+        """Los botones del aviso de la exportación: copiar la ruta de cada
+        Excel (para pegarla en el diálogo de importar de Aplifisa), abrir su
+        carpeta y pasar al siguiente cliente."""
+        varios = len(rutas_por_tipo) > 1
+        botones = []
+        for tipo, ruta in rutas_por_tipo.items():
+            de = " (gastos)" if tipo == "gasto" else " (ingresos)"
+            botones.append((
+                "Copiar ruta" + (de if varios else ""),
+                lambda ruta=ruta: self._copiar_ruta(ruta)))
+        carpetas = sorted({os.path.dirname(r) for r in rutas_por_tipo.values()})
+        if carpetas:
+            botones.append(("Abrir carpeta", lambda: archivo.abrir(carpetas[0])))
+        botones.append(("Siguiente cliente", self._siguiente_cliente))
+        return botones
+
+    def _copiar_ruta(self, ruta: str) -> None:
+        QApplication.clipboard().setText(os.path.normpath(ruta))
+        self.lbl_estado.setText(
+            f"Ruta de «{os.path.basename(ruta)}» copiada: péguela (Ctrl+V) en "
+            "el nombre de archivo al importar en Aplifisa.")
 
     def _estimacion_directa_al_exportar(self) -> bool | None:
         """Si los apuntes de este cliente van a Aplifisa como «IRPF/IVA»
@@ -684,7 +739,8 @@ class AplifisaMixin:
         guardar_regimen_irpf(nif, dialogo.elegido(), nombre)
         return dialogo.elegido()
 
-    def _avisar_archivo(self, aviso: str, texto_archivo: str, problemas: bool) -> None:
+    def _avisar_archivo(self, aviso: str, texto_archivo: str, problemas: bool,
+                        botones=None) -> None:
         """Lo archivado, al final del aviso de la exportación (como cuando se
         hacía todo seguido). Si mientras tanto se ha avisado de otra cosa (que
         puede tener su «Deshacer»), no se tapa: lo archivado va a la barra de
@@ -693,7 +749,8 @@ class AplifisaMixin:
             return
         historial = getattr(getattr(self, "banda", None), "historial", [])
         if problemas or (historial and historial[-1] is aviso):
-            self._avisar(aviso + texto_archivo, EXITO, segundos=0, del_lote=True)
+            self._avisar(aviso + texto_archivo, EXITO, segundos=0, del_lote=True,
+                         botones=botones)
         else:
             self.lbl_estado.setText(" ".join(texto_archivo.split("\n")).strip())
 

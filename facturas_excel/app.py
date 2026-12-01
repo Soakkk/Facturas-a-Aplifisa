@@ -1672,11 +1672,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
 
     def _avisar(self, texto: str, tipo: str = INFO, deshacer=None,
                 segundos: int = 10, boton: str = "Deshacer",
-                del_lote: bool = False) -> None:
+                del_lote: bool = False, botones=None) -> None:
         """Aviso dentro de la ventana, sin bloquear (ver banda_avisos)."""
         if hasattr(self, "banda"):
             self.banda.mostrar(texto, tipo, deshacer=deshacer, segundos=segundos,
-                               boton=boton, del_lote=del_lote)
+                               boton=boton, del_lote=del_lote, botones=botones)
 
     def _copia_diaria(self) -> None:
         """Una copia de seguridad al día de lo que el programa recuerda.
@@ -2524,7 +2524,85 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._avisar(f"Bloque «{nombre}» quitado del lote.", INFO,
                      deshacer=deshacer)
 
-    def _vaciar_todo(self):
+    def _lote_cerrado(self) -> bool:
+        """Si del lote ya no hay nada que se pueda perder: todas sus líneas
+        salieron en el Excel desde aquí (las repetidas no van), el archivo
+        del cliente está al día y no queda nada por leer."""
+        if not self.filas or self.archivando() \
+                or not getattr(self, "_archivo_al_dia", False):
+            return False
+        if self._bloques_por_leer() or self._cola_guardada or self._fallidos_cola:
+            return False
+        repetidas = getattr(self, "_duplicados", {}) or {}
+        return all(fila.exportada_aqui or r in repetidas
+                   for r, fila in enumerate(self.filas))
+
+    def _siguiente_cliente(self) -> None:
+        """Vacía el lote para empezar con otro cliente. Con todo exportado y
+        archivado no se pregunta nada (ya no se pierde nada: está en el Excel
+        y en el registro); si queda algo, pregunta como «Vaciar todo»."""
+        self._esperar_archivo()
+        cerrado = self._lote_cerrado()
+        self._vaciar_todo(sin_preguntar=cerrado)
+        if cerrado and not self.filas:
+            self._avisar("Lote anterior cerrado (exportado y archivado). "
+                         "Listo para el siguiente cliente.", EXITO)
+
+    def _otros_clientes_exportados(self, nif: str) -> bool:
+        """Si todo lo que hay en el lote de OTROS clientes (los bloques que
+        no son de `nif`) ya salió en el Excel y está archivado."""
+        if not nif or self.archivando() \
+                or not getattr(self, "_archivo_al_dia", False):
+            return False
+        de_otros = {b["nombre"] for b in self._bloques if b.get("nif") != nif}
+        repetidas = getattr(self, "_duplicados", {}) or {}
+        filas = [(r, fila) for r, fila in enumerate(self.filas)
+                 if fila.bloque in de_otros]
+        return bool(filas) and all(fila.exportada_aqui or r in repetidas
+                                   for r, fila in filas)
+
+    def _empezar_lote_con(self, nif: str) -> None:
+        """Se queda con los bloques del cliente `nif` y quita los demás, que
+        ya están exportados (llegó un taco del cliente siguiente sin vaciar
+        antes). Si ya no lo están, no quita nada."""
+        self._esperar_archivo()
+        if not self._otros_clientes_exportados(nif):
+            self._avisar("Lo del cliente anterior ya no está todo exportado: "
+                         "no se ha quitado nada. Expórtelo o quite su bloque "
+                         "con «Quitar bloque».", AVISO, segundos=0, del_lote=True)
+            return
+        antes = list(self._bloques)
+        self._bloques = [b for b in self._bloques if b.get("nif") == nif]
+        nombre = next((b.get("cliente") for b in self._bloques
+                       if b.get("cliente")), "") or nif
+
+        def poner(texto, tipo, deshacer=None):
+            self._ultimo_borrado = []
+            self.btn_deshacer_borrado.setEnabled(False)
+            self.btn_deshacer_borrado.setVisible(False)
+            self._limpiar_filtros()
+            self._actualizar_combo_bloques()
+            self._preparar_recargo()
+            self._rellenar_tabla()
+            self._revalidar_todo()
+            self._pintar_cliente()
+            hay = self.tabla.rowCount() > 0
+            self.btn_gastos.setEnabled(hay and not self._bloques_por_leer())
+            self.btn_registro.setEnabled(hay)
+            self._avisar(texto, tipo, deshacer=deshacer)
+
+        def deshacer():
+            self._bloques = antes
+            poner("Recuperados los bloques del cliente anterior.", INFO)
+        # El cliente del lote es ya el del bloque nuevo (lo puso su lectura).
+        self._cliente_nif, self._cliente_nombre = nif, nombre
+        poner(f"Lote nuevo con {nombre}: lo del cliente anterior, ya "
+              "exportado, se ha quitado de la pantalla (sigue en el registro "
+              "y en su archivo).", EXITO, deshacer)
+
+    def _vaciar_todo(self, *_, sin_preguntar: bool = False):
+        """`sin_preguntar`: solo con el lote cerrado (ver _siguiente_cliente).
+        Va por nombre: el clic de un botón trae su propio argumento."""
         por_leer = self._bloques_por_leer() + len(self._cola_guardada)
         # Se vacía lo que dice la pregunta: lo que llegue mientras está
         # abierta (un escaneo que acaba) no (ver _soltar_cola).
@@ -2535,7 +2613,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self.tabla_su_suma.limpiar()
             sesion.borrar()
             return
-        if QMessageBox.question(
+        if not sin_preguntar and QMessageBox.question(
                 self, "Vaciar todo",
                 f"¿Vaciar el lote entero ({len(self._bloques)} bloque(s), "
                 f"{self.tabla.rowCount()} línea(s)"
@@ -2563,6 +2641,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._recargo_sin_contestar = ""
         self._periodo_manual_valor = "auto"
         self._periodo_lote = PeriodoLote()
+        self._archivo_al_dia = False
         self.txt_buscar.clear()
         self._invalidar_contraste_registro()
         self.btn_deshacer_borrado.setEnabled(False)

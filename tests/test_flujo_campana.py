@@ -245,3 +245,222 @@ def test_el_dialogo_de_escanear_ya_no_pide_un_cliente_que_no_se_usaba():
     assert "Cliente:" not in rotulos
     assert not any("CLIENTE_tipo_fecha" in t for t in rotulos)
     assert d.valores()["tipo"] == "gastos"
+
+
+# =====================================================================
+# 4. «Siguiente cliente» y el aviso de la exportación
+# =====================================================================
+from PySide6.QtWidgets import QDialog, QMessageBox
+
+import facturas_excel.app as modulo_app
+from facturas_excel import ventana_aplifisa
+
+
+class _Orden:
+    def __init__(self, parent, **_k):
+        pass
+
+    def exec(self):
+        return QDialog.Accepted
+
+    def recordar(self):
+        pass
+
+    def orden(self):
+        return ventana_aplifisa.ORDEN_PDF
+
+
+def _exportable(monkeypatch, tmp_path, facturas=None, **k):
+    """Exportación de verdad (Excel real) a un Escritorio de mentira."""
+    v = _ventana(facturas or [_factura("F-1"), _factura("F-2")], **k)
+    monkeypatch.setattr(ventana_aplifisa, "DialogoOrden", _Orden)
+    escritorio = tmp_path / "escritorio"
+    escritorio.mkdir()
+    monkeypatch.setattr(
+        modulo_app.archivo, "ruta_excel_consolidado",
+        lambda cliente, ejercicio, tipo: str(
+            escritorio / f"{'GASTOS' if tipo == 'gasto' else 'INGRESOS'}_{cliente}.xlsx"))
+    v.escritorio = str(escritorio)
+    return v
+
+
+def _boton(v, texto):
+    return next(b for b in v.banda.botones_extra if b.text() == texto)
+
+
+def test_el_aviso_de_exportar_es_corto_y_trae_sus_botones(monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path)
+    abiertas = []
+    monkeypatch.setattr(modulo_app.archivo, "abrir", abiertas.append)
+    v._exportar_todo()
+    v._esperar_archivo()
+    texto = v.banda.lbl.text()
+    assert texto.startswith("Exportación terminada y comprobada: «GASTOS_")
+    assert "2 línea(s)" in texto and "Falta importarlo en Aplifisa" in texto
+    # Sin la parrafada de antes.
+    assert "línea por línea" not in texto and "Excel parciales" not in texto
+    assert [b.text() for b in v.banda.botones_extra] == [
+        "Copiar ruta", "Abrir carpeta", "Siguiente cliente"]
+
+    _boton(v, "Copiar ruta").click()
+    ruta = QApplication.clipboard().text()
+    assert ruta.endswith(".xlsx") and os.path.exists(ruta)
+    assert os.path.dirname(ruta) == v.escritorio
+    assert not v.banda.isHidden()             # el aviso sigue ahí
+    _boton(v, "Abrir carpeta").click()
+    assert abiertas == [v.escritorio]
+
+
+def _exportado_y_archivado(monkeypatch):
+    """Un taco escaneado de verdad, exportado y con su archivo al día."""
+    from test_exportar_sin_parar import _ventana_con_taco
+    v, _carpeta = _ventana_con_taco(monkeypatch)
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert "guardadas en su propio PDF" in v.banda.lbl.text()
+    return v
+
+
+def test_siguiente_cliente_no_pregunta_con_todo_exportado_y_archivado(
+        monkeypatch):
+    v = _exportado_y_archivado(monkeypatch)
+    assert v._lote_cerrado()
+    # Ninguna pregunta prevista: si saliera, la prueba fallaría (conftest).
+    _boton(v, "Siguiente cliente").click()
+    assert not v.filas and not v._bloques
+    assert v._cliente_nif == ""
+    assert "Listo para el siguiente cliente" in v.banda.lbl.text()
+    assert not v.banda.botones_extra
+
+
+def test_siguiente_cliente_pregunta_si_el_archivo_no_quedo_al_dia(
+        monkeypatch, tmp_path):
+    # Sin el PDF original, las facturas no tienen su PDF propio: se pregunta.
+    v = _exportable(monkeypatch, tmp_path)
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert all(f.exportada_aqui for f in v.filas) and not v._lote_cerrado()
+    preguntas = []
+    monkeypatch.setattr(modulo_app.QMessageBox, "question",
+                        lambda *a: preguntas.append(a[1]) or QMessageBox.No)
+    v._siguiente_cliente()
+    assert preguntas == ["Vaciar todo"] and len(v.filas) == 2
+
+
+def test_siguiente_cliente_pregunta_si_queda_algo_sin_exportar(monkeypatch):
+    v = _exportado_y_archivado(monkeypatch)
+    v._anadir_fila(b"", _factura("F-9"), "gasto", "622", "G13", "", "b1")
+    v._revalidar_todo()
+    assert not v._lote_cerrado()
+    preguntas = []
+    monkeypatch.setattr(modulo_app.QMessageBox, "question",
+                        lambda *a: preguntas.append(a[1]) or QMessageBox.No)
+    v._siguiente_cliente()
+    assert preguntas == ["Vaciar todo"]
+    assert len(v.filas) == 3                  # dijo que no: sigue todo
+
+
+def test_sin_exportar_vaciar_todo_pregunta_como_siempre(monkeypatch):
+    v = _ventana([_factura("F-1")])
+    preguntas = []
+    monkeypatch.setattr(modulo_app.QMessageBox, "question",
+                        lambda *a: preguntas.append(a[1]) or QMessageBox.No)
+    v.btn_vaciar.click()                      # el clic trae su argumento
+    v._siguiente_cliente()
+    assert preguntas == ["Vaciar todo", "Vaciar todo"] and len(v.filas) == 1
+
+
+def _llega_otro_cliente(v):
+    """Un bloque de otro cliente, como lo deja la lectura."""
+    from facturas_excel.procesar import FacturaProcesada
+    otra = _factura("Z-1", nombre="PROVEEDOR DEL OTRO SL", nif=CLIENTE)
+    v._bloques.append({
+        "nombre": "b2", "cliente": "SEGUNDO CLIENTE SL", "nif": SOCIEDAD,
+        "tipo_declarado": "", "original": "", "crudos": [],
+        "procesadas": [(b"", FacturaProcesada(
+            "gasto", [otra], "622", "G13", "", 1))]})
+    v._avisar_si_otro_cliente("SEGUNDO CLIENTE SL", SOCIEDAD)
+    v._cliente_nif, v._cliente_nombre = SOCIEDAD, "SEGUNDO CLIENTE SL"
+
+
+def test_un_bloque_de_otro_cliente_con_lo_anterior_exportado_ofrece_lote_nuevo(
+        monkeypatch):
+    from facturas_excel.procesar import FacturaProcesada
+    v = _exportado_y_archivado(monkeypatch)
+    # Las líneas, también en su bloque (como las deja la lectura).
+    v._bloques[0]["procesadas"] = [
+        (b"", FacturaProcesada("gasto", [f.factura], "622", "G13", "", 1))
+        for f in v.filas]
+    _llega_otro_cliente(v)
+    assert "ya está exportado" in v.banda.lbl.text()
+    assert v.banda.btn_deshacer.text() == (
+        "Empezar lote nuevo con SEGUNDO CLIENTE SL")
+
+    v.banda.btn_deshacer.click()
+
+    assert [b["nombre"] for b in v._bloques] == ["b2"]
+    assert [f.factura.num_factura for f in v.filas] == ["Z-1"]
+    assert v._cliente_nif == SOCIEDAD
+    assert "SEGUNDO CLIENTE SL" in v.lbl_cliente.text()
+    # Y se puede deshacer: vuelven los bloques del anterior.
+    v.banda.btn_deshacer.click()
+    assert [b["nombre"] for b in v._bloques] == ["b1", "b2"]
+
+
+def test_un_bloque_de_otro_cliente_sin_exportar_lo_anterior_avisa_como_antes():
+    v = _ventana([_factura("F-1")])
+    _llega_otro_cliente(v)
+    assert "¿Facturas de otro cliente?" in v.banda.lbl.text()
+    assert v.banda.btn_deshacer.isHidden()
+
+
+# =====================================================================
+# 5. El Excel lleva el periodo en el nombre
+# =====================================================================
+def test_el_nombre_del_excel_lleva_el_trimestre(monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path)             # facturas de noviembre
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert os.listdir(v.escritorio) == ["GASTOS_4T-2026_CLIENTE PRUEBA.xlsx"]
+    assert "«GASTOS_4T-2026_CLIENTE PRUEBA.xlsx»" in v.banda.lbl.text()
+
+
+def test_el_nombre_del_excel_con_varios_trimestres_lleva_el_rango(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path, [
+        _factura("F-1", fecha="10/01/2026"), _factura("F-2", fecha="10/05/2026"),
+        _factura("F-3", fecha="10/08/2026")])
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert os.listdir(v.escritorio) == ["GASTOS_1T-3T-2026_CLIENTE PRUEBA.xlsx"]
+
+
+def test_la_etiqueta_del_periodo():
+    from facturas_excel import archivo
+    assert archivo.etiqueta_periodo(2026, [4]) == "4T-2026"
+    assert archivo.etiqueta_periodo(2026, [2, 3, 2]) == "2T-3T-2026"
+    assert archivo.etiqueta_periodo(2026, [1, 2, 3, 4]) == "2026"
+    assert archivo.etiqueta_periodo(2026, []) == "2026"
+    assert archivo.etiqueta_periodo(None, [1]) == ""
+    # Solo se toca el nombre de un Excel para Aplifisa; sin periodo, igual.
+    assert archivo.excel_con_periodo(
+        os.path.join("x", "GASTOS_CLIENTE.xlsx"), "4T-2026") == os.path.join(
+            "x", "GASTOS_4T-2026_CLIENTE.xlsx")
+    assert archivo.excel_con_periodo("INGRESOS_CLIENTE.xlsx", "") == (
+        "INGRESOS_CLIENTE.xlsx")
+    assert archivo.excel_con_periodo("otro.xlsx", "4T-2026") == "otro.xlsx"
+
+
+def test_recoger_reconoce_el_excel_con_periodo_y_el_de_antes():
+    from facturas_excel.recoger import _RE_EXCEL
+    for nombre, tipo, cliente in (
+            ("GASTOS_TALLERES PRUEBA SL.xlsx", "GASTOS", "TALLERES PRUEBA SL"),
+            ("GASTOS_TALLERES PRUEBA SL_2.xlsx", "GASTOS", "TALLERES PRUEBA SL"),
+            ("GASTOS_4T-2026_TALLERES PRUEBA SL.xlsx", "GASTOS",
+             "TALLERES PRUEBA SL"),
+            ("INGRESOS_1T-3T-2026_TALLERES PRUEBA SL_3.xlsx", "INGRESOS",
+             "TALLERES PRUEBA SL"),
+            ("ingresos_2026_TALLERES PRUEBA SL.xlsx", "ingresos",
+             "TALLERES PRUEBA SL")):
+        encaje = _RE_EXCEL.match(nombre)
+        assert encaje and encaje.groups() == (tipo, cliente), nombre

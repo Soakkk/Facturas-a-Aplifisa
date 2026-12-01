@@ -60,6 +60,9 @@ class BandaAvisos(QFrame):
         fila.addWidget(self.btn_cerrar)
         self._accion_deshacer: Optional[Callable] = None
         self._del_lote = False
+        # Botones de más de un aviso («Copiar ruta», «Abrir carpeta»): hacen
+        # lo suyo sin quitar el aviso.
+        self.botones_extra: list[QPushButton] = []
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._quitar)
@@ -68,8 +71,13 @@ class BandaAvisos(QFrame):
 
     def mostrar(self, texto: str, tipo: str = INFO,
                 deshacer: Optional[Callable] = None, segundos: int = 10,
-                boton: str = "Deshacer", del_lote: bool = False) -> None:
+                boton: str = "Deshacer", del_lote: bool = False,
+                botones=None) -> None:
         """Enseña el aviso. `segundos=0` lo deja fijo hasta cerrarlo.
+
+        `botones`: [(texto, acción)] de más, a la izquierda del principal.
+        No quitan el aviso (la ruta del Excel se puede copiar y, después,
+        abrir su carpeta).
 
         `boton` es el texto del botón de `deshacer`, que también vale para
         ofrecer otra acción («Seguir leyendo»). `del_lote`: habla del lote
@@ -92,16 +100,32 @@ class BandaAvisos(QFrame):
         self._del_lote = bool(del_lote)
         self.btn_deshacer.setText(boton)
         self.btn_deshacer.setVisible(deshacer is not None)
+        self._poner_botones_extra(botones or ())
         self.show()
         if segundos:
             self._timer.start(segundos * 1000)
         else:
             self._timer.stop()
 
+    def _poner_botones_extra(self, botones) -> None:
+        fila = self.layout()
+        for viejo in self.botones_extra:
+            fila.removeWidget(viejo)
+            viejo.hide()
+            viejo.deleteLater()
+        self.botones_extra = []
+        for texto, accion in botones:
+            nuevo = QPushButton(texto)
+            nuevo.setObjectName("bandaDeshacer")     # el mismo aspecto
+            nuevo.clicked.connect(lambda _marcado=False, a=accion: a())
+            fila.insertWidget(fila.indexOf(self.btn_deshacer), nuevo)
+            self.botones_extra.append(nuevo)
+
     def ocultar(self) -> None:
         self._timer.stop()
         self._accion_deshacer = None
         self._del_lote = False
+        self._poner_botones_extra(())      # y lo que retuvieran
         self.hide()
 
     def fijo(self) -> bool:
