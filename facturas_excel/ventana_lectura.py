@@ -1314,7 +1314,7 @@ class LecturaMixin:
             f"({previo['nif']}), bloque nuevo de {nombre or '?'} ({nif}). "
             "Se ha añadido igualmente, pero el Excel saldría con facturas de "
             "los dos. Si es un error, use «Quitar este bloque».",
-            AVISO, segundos=0)
+            AVISO, segundos=0, del_lote=True)
 
     def _on_gasto(self, modelo, coste_lote):
         self._pintar_gasto(modelo, coste_lote)

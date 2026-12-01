@@ -1,7 +1,18 @@
-openpyxl>=3.1
-PySide6>=6.6
-google-genai>=1.0
-pymupdf>=1.24
-pillow>=10.0
-keyring>=24.0
-pywin32>=306 ; sys_platform == 'win32'
+# Versiones EXACTAS, a propósito. Con «>=» cada compilación cogía lo último que
+# hubiera ese día, sin probar: una versión nueva de una librería podía romper
+# el instalador sin que nadie hubiera tocado el programa. Estas son las que
+# lleva el instalador de la 1.26.3 (probadas en uso real) y con las que pasan
+# todas las pruebas. Para subir una: cambiarla aquí, pasar las pruebas (aquí
+# y en el CI, que usa Python 3.12 en Windows) y probar el instalador.
+openpyxl==3.1.5
+# PySide6 6.12.0 solo vale con Python 3.12 o posterior: con Python 3.11 (el
+# .venv de trabajo) el programa se cierra de golpe («Fatal Python error:
+# none_dealloc») a los pocos miles de llamadas a Qt. El instalador se compila
+# con Python 3.12 y lleva la 6.12.0, como el de la 1.26.3.
+PySide6==6.12.0 ; python_version >= '3.12'
+PySide6==6.11.3 ; python_version < '3.12'
+google-genai==2.31.0
+pymupdf==1.28.2
+pillow==12.3.0
+keyring==25.7.0
+pywin32==312 ; sys_platform == 'win32'

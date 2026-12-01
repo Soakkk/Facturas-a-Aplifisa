@@ -425,8 +425,8 @@ mezclar escaneos incompletos ni bloques que todavía tengan incidencias.
 - Venv del proyecto: `.venv` (Python 3.11). El `python` global es 3.7, no usar.
 - La API key se lee con `claves.leer_api_key()` (keyring; el usuario la guardó
   desde la app). No pedirla ni pegarla en el chat.
-- Release: subir versión en `facturas_excel/__init__.py` y ejecutar
-  `python scripts/release.py` (lint → PyInstaller → Inno Setup → GitHub release).
+- Release: subir versión en `facturas_excel/__init__.py` y seguir «Al
+  publicar» de `CLAUDE.md` (rama → PR → `master` → Actions con «publicar»).
   Preguntar al usuario antes de publicar.
 - **Nunca** nombres/NIFs de clientes reales en código, docs o commits: el repo
   es público. Cachés, PDFs y xlsx están en `.gitignore`.

@@ -33,7 +33,19 @@ def test_la_1_26_2_cuenta_lo_del_nif_con_es():
 
 
 def test_la_1_26_3_cuenta_lo_de_las_emitidas_al_reves():
-    from facturas_excel import __version__
-    assert __version__ == "1.26.3"
-    texto = notas_version.contenido(__version__)
+    texto = notas_version.contenido("1.26.3")
     assert "INGRESO LEÍDO AL REVÉS" in texto and "N.I.F." in texto
+
+
+def test_la_1_26_4_cuenta_los_arreglos_de_la_tabla():
+    """En su idioma y corta: lo que nota al trabajar (selección con filtro,
+    orden del Excel, «exportadas», transportista sociedad, avisos al vaciar,
+    registro) y que las versiones de las piezas van fijadas."""
+    from facturas_excel import __version__
+    assert __version__ == "1.26.4"
+    texto = notas_version.contenido(__version__)
+    for dicho in ("filtro", "orden del PDF escaneado", "exportadas",
+                  "sociedad de transportes", "Vaciar todo", "Registro",
+                  "recargo de equivalencia", "mismas", "versiones probadas"):
+        assert dicho in " ".join(texto.split()), dicho
+    assert len(texto) < 2200

@@ -99,6 +99,8 @@ class Fila:
     mensajes: list = field(default_factory=list)
     presentacion: str = ""
     ya_exportada: Optional[dict] = None
+    # Esa exportación salió de este mismo lote: no es un aviso, es su estado.
+    exportada_aqui: bool = False
     # Resultado del último contraste con el listado de Aplifisa.
     registro_estado: Optional[str] = None
     registro_detalle: Optional[list] = None

@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
 from facturas_excel import ajustes, fiscal, historial, registro_facturas
 from facturas_excel.rutas import escritorio
 from facturas_excel.banda_avisos import AVISO
-from facturas_excel.clientes import DESGLOSE, TOTAL, regimen_recargo
+from facturas_excel.clientes import (
+    DESGLOSE, TOTAL, puede_tributar_irpf, regimen_recargo,
+)
 from facturas_excel.conceptos import catalogo
 from facturas_excel.control_facturas import controles_documentos, sin_cuadre_antiguo
 from facturas_excel.consulta import PeriodoLote, clave_factura, facturas_unicas
@@ -195,7 +197,10 @@ class ValidacionMixin:
             f.revision_confirmada or corregida)
         ya = pasada["exportadas"].get(r)
         registro["ya_exportada"] = ya
-        if ya:
+        # Lo que salió de este mismo lote no es un aviso: ni ámbar ni
+        # pendiente (al volver a exportar se pregunta igual, por ya_exportada).
+        registro.exportada_aqui = historial.de_este_lote(f, ya)
+        if ya and not registro.exportada_aqui:
             anadir(historial.texto_aviso(ya), "num_factura")
         confirmada = estado == REVISAR and f.revision_confirmada
         if confirmada:
@@ -213,12 +218,13 @@ class ValidacionMixin:
         registro.presentacion = presentacion(estado, f, confirmada, corregida)
         texto, color, fondo = self._presentacion_estado(
             estado, f, confirmada, corregida)
-        self.tabla.pintar_estado(
-            r, texto, color, fondo,
-            _ayuda_estado(estado, msgs) if msgs else
-            ("Verificada: las dos lecturas coinciden y todo cuadra"
-             if registro.presentacion == VERIFICADA else
-             "Todo cuadra, pero solo la ha leído un modelo"))
+        ayuda = (_ayuda_estado(estado, msgs) if msgs else
+                 ("Verificada: las dos lecturas coinciden y todo cuadra"
+                  if registro.presentacion == VERIFICADA else
+                  "Todo cuadra, pero solo la ha leído un modelo"))
+        if registro.exportada_aqui:
+            ayuda += historial.texto_exportada_aqui(ya)
+        self.tabla.pintar_estado(r, texto, color, fondo, ayuda)
         self.tabla.resaltar(r, registro, estado, msgs)
         if not getattr(self, "_pasada", None):
             self._resumen()
@@ -445,6 +451,10 @@ class ValidacionMixin:
                          else self._cliente_es_transportista())
         if self._tipo_fila(r) != "venta" or not transportista:
             return ""
+        # A una sociedad no se le retiene el IRPF (tributa por Sociedades):
+        # sin esto, todas las ventas de «TRANSPORTES … SL» salían en ámbar.
+        if not puede_tributar_irpf(getattr(self, "_cliente_nif", "")):
+            return ""
         if f.base_irpf is None and f.pct_irpf is None and f.cuota_irpf is None:
             return ("INGRESO DE TRANSPORTISTA SIN IRPF: compruebe si esta "
                     "factura debe llevar la retención del 1%.")
@@ -637,18 +647,26 @@ class ValidacionMixin:
         if not hasattr(self, "panel_progreso"):
             return
         pendientes = {}
+        exportadas = {}
         for i, registro in enumerate(self.filas):
             clave = clave_factura(registro.factura, i)
             pendientes[clave] = pendientes.get(clave, False) or (
                 registro.presentacion in (POR_REVISAR, CON_ERROR))
+            exportadas[clave] = exportadas.get(clave, True) and bool(
+                registro.exportada_aqui)
         total = len(pendientes)
         faltan = sum(pendientes.values())
+        # Todo el lote ya salió hacia Aplifisa desde aquí: que se vea.
+        todas_exportadas = bool(total) and not faltan and all(exportadas.values())
         if not total:
             self.lbl_progreso.setText("Sin facturas")
+        elif todas_exportadas:
+            self.lbl_progreso.setText(f"{total} de {total} exportadas")
         else:
             self.lbl_progreso.setText(f"{total - faltan} de {total} listas")
         self.lbl_faltan.setText(f"Faltan {faltan}" if faltan else
-                                ("✓ Todas listas" if total else ""))
+                                ("✓ Exportadas" if todas_exportadas else
+                                 "✓ Todas listas" if total else ""))
         self.lbl_faltan.setProperty("todas", not faltan)
         self.lbl_faltan.style().unpolish(self.lbl_faltan)
         self.lbl_faltan.style().polish(self.lbl_faltan)

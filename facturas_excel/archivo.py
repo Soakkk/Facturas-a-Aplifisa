@@ -19,7 +19,7 @@ from datetime import date, datetime
 from typing import List, Optional
 
 from . import ajustes, identidad_archivo
-from .escaner import carpeta_por_defecto, nombre_libre, ruta_destino, sanear
+from .escaner import carpeta_por_defecto, nombre_libre, sanear
 from .rutas import escritorio
 
 SIN_IDENTIFICAR = "Sin identificar"
@@ -61,7 +61,6 @@ def mover_a_cliente(ruta: str, cliente: str, tipo: str = "gastos",
     ejercicio = int(ejercicio or dia.year)
     cliente_limpio = sanear(cliente)
     tipo_limpio = "ingresos" if str(tipo).lower().startswith("i") else "gastos"
-    carpeta_tipo = "Ingresos" if tipo_limpio == "ingresos" else "Gastos"
     carpeta_final = carpeta_tipo_cliente(cliente, ejercicio, tipo,
                                           _base_de(ruta), nif=nif)
     if (os.path.normcase(os.path.dirname(os.path.abspath(ruta)))

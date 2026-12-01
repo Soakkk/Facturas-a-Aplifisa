@@ -4,7 +4,7 @@ from datetime import date
 
 from facturas_excel.modelo import Factura
 from facturas_excel.resumen import describir, iva_desglosado, resumir
-from facturas_excel.validacion import OK, REVISAR, fecha_de, validar
+from facturas_excel.validacion import OK, fecha_de, validar
 
 
 def factura(fecha, base=100.0, iva=21.0, irpf=None):

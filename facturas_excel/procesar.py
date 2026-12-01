@@ -392,12 +392,6 @@ def normalizar_importes_abono(facturas: List[Factura]) -> bool:
     return True
 
 
-def concepto_gasto(datos: dict) -> tuple[str, str | None]:
-    """Cuenta de gasto propuesta, reutilizable al corregir un abono."""
-    cuenta, gxx, _aviso = concepto_propuesto("gasto", datos)
-    return cuenta, gxx
-
-
 def _unica_subclave(cuenta) -> str | None:
     posibles = subclaves_de(cuenta)
     return posibles[0][0] if len(posibles) == 1 else None
@@ -864,18 +858,6 @@ def nombre_sin_letra(f) -> bool:
     impondría a las lecturas buenas de ese NIF."""
     sin_letra = getattr(f, "nombre_sin_letra", "")
     return bool(sin_letra) and f.nombre == sin_letra
-
-
-def aprender_nifs(procesadas: List[FacturaProcesada]) -> int:
-    """Memoriza los NIF que SI se han leido bien en este lote."""
-    n = 0
-    for pr in procesadas:
-        if not pr.facturas:
-            continue
-        f = pr.facturas[0]
-        if recordar_nif(f.nombre, f.nif):
-            n += 1
-    return n
 
 
 def aprender_nifs_exportados(facturas) -> int:

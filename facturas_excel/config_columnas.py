@@ -79,10 +79,6 @@ class ConfigColumnas:
     # campo semantico -> letra de columna (solo los que tienen columna asignada)
     columnas: Dict[str, str] = field(default_factory=dict)
 
-    @property
-    def es_gastos(self) -> bool:
-        return self.tipo.upper().startswith("COMPRAS")
-
 
 def _texto(root: ET.Element, tag: str) -> str:
     el = root.find(tag)

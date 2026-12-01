@@ -59,25 +59,6 @@ def _normaliza(nif) -> str:
         "".join(c for c in str(nif or "") if c.isalnum()).upper())
 
 
-def en_recargo_equivalencia(nif) -> bool:
-    nif = _normaliza(nif)
-    if not nif:
-        return False
-    return bool(_leer_todo().get(nif, {}).get("recargo_equivalencia"))
-
-
-def guardar_recargo_equivalencia(nif, activo: bool, nombre: str = "") -> None:
-    nif = _normaliza(nif)
-    if not nif:
-        return
-    todo = _leer_todo()
-    ficha = todo.setdefault(nif, {})
-    ficha["recargo_equivalencia"] = bool(activo)
-    if nombre:
-        ficha["nombre"] = nombre  # solo para poder leer el fichero a ojo
-    _guardar_ficha(nif, todo[nif])
-
-
 def nombres_conocidos() -> list:
     """Nombres de los clientes ya vistos, para no tener que escribirlos.
 

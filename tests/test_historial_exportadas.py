@@ -1,6 +1,5 @@
 """Facturas ya exportadas en otro lote: se señalan y se preguntan al exportar."""
 from facturas_excel import ventana_aplifisa
-import os
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 

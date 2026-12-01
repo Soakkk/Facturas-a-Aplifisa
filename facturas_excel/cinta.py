@@ -55,10 +55,6 @@ def crear_cinta(v) -> None:
     accesos.setSpacing(2)
     v.layout_cinta = accesos
     v._botones_grandes = []
-    # Compatibilidad: ya no hay marca, pilas ni rótulos que ocultar.
-    v._marcas_barra = []
-    v._pilas_cinta = []
-    v._etiquetas_grupo = []
 
     def boton(texto, icono, accion, ayuda, nombre="cintaGrande"):
         b = BotonCinta()

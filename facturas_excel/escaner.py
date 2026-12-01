@@ -43,7 +43,6 @@ BLANCO_NEGRO, GRISES, COLOR = 0, 2, 3
 # lo mejor: en grises la hoja pesa un tercio y se escanea antes, y a Gemini le
 # da igual (lo que cuenta ahi son los puntos de la imagen, no los colores).
 MODOS_COLOR = {"color": COLOR, "grises": GRISES, "bn": BLANCO_NEGRO}
-PPP_HABITUALES = [75, 150, 200, 300]
 
 # Formatos de imagen de WIA. OJO: muchos escaneres (la HP M148 entre ellos)
 # SOLO entregan BMP; pedirles JPEG da "El parametro no es correcto". Se pide lo

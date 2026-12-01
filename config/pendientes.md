@@ -1,9 +1,21 @@
 ## Cómo va el programa y qué necesito de ti
 
-Actualizado el 15 de octubre de 2026 (versión 1.26.3). Apunta abajo lo que
+Actualizado el 1 de diciembre de 2026 (versión 1.26.4). Apunta abajo lo que
 veas y lo leo en la siguiente sesión de trabajo.
 
 ---
+
+### Lo nuevo de la 1.26.4: arreglos de la tabla antes de la campaña
+
+Nada nuevo que aprender; son fallos de la tabla que salieron en una revisión:
+con un filtro puesto, «Eliminar» y «Marcar revisada» ya solo tocan lo que se
+ve; «En el orden del PDF escaneado» sale por hojas aunque ordenes la tabla;
+después de exportar el lote dice «exportadas» en vez de «Faltan N»; una
+sociedad de transportes ya no sale entera en ámbar por el IRPF; «Vaciar todo»
+quita el aviso del cliente anterior; el «Registro» avisa si corta la lista; y
+cancelar la pregunta del recargo no deja nada decidido. Además, el programa se
+compila siempre con las mismas versiones probadas de sus piezas. **Para
+comprobar:** exporta un lote y dime si lo de «exportadas» se entiende.
 
 ### Lo nuevo de la 1.26.3: facturas emitidas que salían como gastos
 

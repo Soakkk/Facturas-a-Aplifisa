@@ -21,10 +21,3 @@ def leer_api_key() -> str | None:
     if env:
         return env
     return keyring.get_password(SERVICIO, USUARIO)
-
-
-def borrar_api_key() -> None:
-    try:
-        keyring.delete_password(SERVICIO, USUARIO)
-    except keyring.errors.PasswordDeleteError:
-        pass

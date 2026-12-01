@@ -59,6 +59,7 @@ class BandaAvisos(QFrame):
         self.btn_cerrar.clicked.connect(self._quitar)
         fila.addWidget(self.btn_cerrar)
         self._accion_deshacer: Optional[Callable] = None
+        self._del_lote = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._quitar)
@@ -67,11 +68,13 @@ class BandaAvisos(QFrame):
 
     def mostrar(self, texto: str, tipo: str = INFO,
                 deshacer: Optional[Callable] = None, segundos: int = 10,
-                boton: str = "Deshacer") -> None:
+                boton: str = "Deshacer", del_lote: bool = False) -> None:
         """Enseña el aviso. `segundos=0` lo deja fijo hasta cerrarlo.
 
         `boton` es el texto del botón de `deshacer`, que también vale para
-        ofrecer otra acción («Seguir leyendo»)."""
+        ofrecer otra acción («Seguir leyendo»). `del_lote`: habla del lote
+        que hay cargado (su exportación, sus páginas sin leer) y se va con
+        él al vaciarlo (ver `olvidar_deshacer`)."""
         fondo, borde, tinta = _ESTILOS.get(tipo, _ESTILOS[INFO])
         self.setStyleSheet(
             f"QFrame#bandaAvisos {{ background: {fondo}; border: 1px solid {borde};"
@@ -86,6 +89,7 @@ class BandaAvisos(QFrame):
         self.lbl.setText(texto)
         self.historial.append(texto)
         self._accion_deshacer = deshacer
+        self._del_lote = bool(del_lote)
         self.btn_deshacer.setText(boton)
         self.btn_deshacer.setVisible(deshacer is not None)
         self.show()
@@ -97,6 +101,7 @@ class BandaAvisos(QFrame):
     def ocultar(self) -> None:
         self._timer.stop()
         self._accion_deshacer = None
+        self._del_lote = False
         self.hide()
 
     def fijo(self) -> bool:
@@ -111,9 +116,18 @@ class BandaAvisos(QFrame):
         """El «Deshacer» del aviso ya no vale (se ha vaciado el lote): se
         quita ese aviso, que además retenía todo lo que deshacía. Los que no
         deshacen nada del lote (ver `fuera_del_lote`) siguen valiendo y se
-        quedan, como antes de vaciar."""
+        quedan, como antes de vaciar.
+
+        También se va el aviso sin botón que hablaba de ese lote (`del_lote`:
+        «Exportación terminada…» se quedaba fijo, con el nombre y los Excel
+        del cliente anterior, delante del lote siguiente). Los demás avisos
+        sin botón (copias de seguridad, gasto de Gemini, bloques que no se
+        pudieron leer) no son del lote vaciado y se quedan."""
         accion = self._accion_deshacer
-        if accion is not None and not getattr(accion, "fuera_del_lote", False):
+        if accion is None:
+            if self._del_lote:
+                self.ocultar()
+        elif not getattr(accion, "fuera_del_lote", False):
             self.ocultar()
 
     def _quitar(self) -> None:

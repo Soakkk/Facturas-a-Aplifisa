@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHeaderView,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QProgressBar, QPushButton, QProgressDialog, QScrollArea,
-    QSizePolicy, QSplitter, QTableWidget, QToolButton,
+    QSizePolicy, QTableWidget, QToolButton,
     QVBoxLayout, QWidget, QGridLayout,
 )
 
@@ -77,7 +77,7 @@ from facturas_excel.tabla_facturas import (  # noqa: F401
     CAMPO_DE_COLUMNA, COLS, COLUMNAS_IRPF, C_BASE, C_BASE_IRPF, C_BASE_RE,
     C_BLOQUE, C_CUENTA, C_CUOTA, C_CUOTA_IRPF, C_CUOTA_RE, C_ESTADO, C_FECHA,
     C_GXX, C_NIF, C_NOMBRE, C_NUM, C_PCT, C_PCT_IRPF, C_PCT_RE, C_TIPO, C_TOTAL,
-    ComboSinRueda, TablaFacturas, fmt, parse_numero, valor_de_celda,
+    ComboSinRueda, TablaFacturas, parse_numero, valor_de_celda,
 )
 from facturas_excel.validacion import REVISAR, quitar_prefijo_es, validar_nif
 from facturas_excel.ventana_validacion import MENSAJES_DE_ESTADO
@@ -90,14 +90,14 @@ TODOS_LOS_MESES = "Todos los meses"
 MARGENES_TARJETA = (12, 10, 12, 10)
 ALTO_TITULO_TARJETA = 32
 from facturas_excel.ventana_comun import (  # noqa: F401
-    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, ESCRITORIO, Divisor, EtiquetaCliente,
+    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, Divisor, EtiquetaCliente,
     EtiquetaRecortada,
     ICONO_CORREGIDO, ICONO_ESTADO, ICONO_REVISADO, ICONO_SIN_VERIFICAR,
     TODOS_LOS_BLOQUES, _cabeceras_resumen, ruta_recurso,
     rutas_factura_de_mime,
 )
 from facturas_excel.hilos import (  # noqa: F401
-    HILOS, HiloActualizacion, HiloDescargaActualizacion, Worker, hilos_lectura,
+    HiloActualizacion, HiloDescargaActualizacion, Worker,
 )
 from facturas_excel.cinta import ICONO_CINTA, crear_cinta
 from facturas_excel import localizar
@@ -135,7 +135,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Cada uno: dict(nombre, procesadas, cliente, nif)
         self._bloques = []
         self._ultimo_borrado = []
-        self._duplicados = set()
+        self._duplicados = {}
         self._ejercicio_lote = None
         self._periodo_lote = PeriodoLote()
         self._periodo_manual_valor = "auto"
@@ -1631,8 +1631,6 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                          self._configurar_carpeta_escaneos)
         config.addAction("Modelos de lectura y doble lectura…",
                          self._configurar_modelos)
-        config.addAction("Examen de precisión de la lectura…",
-                         self._examen_precision)
         config.addAction("Calidad de lectura y coste…", self._configurar_calidad)
         config.addAction("Textos de conceptos para Aplifisa…", self._configurar_textos)
         config.addAction("Régimen de IVA de este cliente…",
@@ -1658,11 +1656,12 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         crear_cinta(self)
 
     def _avisar(self, texto: str, tipo: str = INFO, deshacer=None,
-                segundos: int = 10, boton: str = "Deshacer") -> None:
+                segundos: int = 10, boton: str = "Deshacer",
+                del_lote: bool = False) -> None:
         """Aviso dentro de la ventana, sin bloquear (ver banda_avisos)."""
         if hasattr(self, "banda"):
             self.banda.mostrar(texto, tipo, deshacer=deshacer, segundos=segundos,
-                               boton=boton)
+                               boton=boton, del_lote=del_lote)
 
     def _copia_diaria(self) -> None:
         """Una copia de seguridad al día de lo que el programa recuerda.
@@ -2546,6 +2545,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._cliente_elegido_lote = ""
         self._cliente_por_decidir = False
         self._recargo_por_decidir = False
+        self._recargo_sin_contestar = ""
         self._periodo_manual_valor = "auto"
         self._periodo_lote = PeriodoLote()
         self.txt_buscar.clear()
@@ -2732,13 +2732,22 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             # «desglose» como su régimen para siempre. Va con la sesión y se
             # pregunta al volver (ver _preguntar_recargo_pendiente).
             self._recargo_por_decidir = True
-        elif cuantas and not guardado and nif and not sociedad:
+        elif (cuantas and not guardado and nif and not sociedad
+              and getattr(self, "_recargo_sin_contestar", "") != nif):
             dialogo = DialogoRecargo(getattr(self, "_cliente_nombre", ""),
                                      cuantas, self)
-            guardado = (dialogo.elegido() if dialogo.exec() == QDialog.Accepted
-                        else DESGLOSE)
-            guardar_regimen_recargo(nif, guardado,
-                                    getattr(self, "_cliente_nombre", ""))
+            if dialogo.exec() == QDialog.Accepted:
+                guardado = dialogo.elegido()
+                guardar_regimen_recargo(nif, guardado,
+                                        getattr(self, "_cliente_nombre", ""))
+            else:
+                # Cancelar no es contestar: este lote va con el IVA
+                # desglosado, pero no se guarda nada (antes quedaba
+                # «desglose» como su régimen para siempre) y se vuelve a
+                # preguntar la próxima vez (no con cada bloque de este lote:
+                # ver _recargo_sin_contestar).
+                guardado = DESGLOSE
+                self._recargo_sin_contestar = nif
             self._perfil_columnas = (None,)
         if not self._cerrando:
             self._recargo_por_decidir = False   # preguntado, o ya no hace falta
@@ -3332,7 +3341,12 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                      deshacer=lambda: aplicar(not poner))
 
     def _filas_seleccionadas(self) -> list[int]:
-        return sorted({i.row() for i in self.tabla.selectionModel().selectedRows()})
+        """Las filas seleccionadas QUE SE VEN. Con un filtro o una búsqueda
+        puestos, Ctrl+A y Mayús+clic seleccionan también las filas ocultas
+        que quedan en medio: sin descartarlas, «Eliminar» o «Marcar revisada»
+        actuaban sobre facturas que la persona no tenía delante."""
+        return sorted({i.row() for i in self.tabla.selectionModel().selectedRows()
+                       if not self.tabla.isRowHidden(i.row())})
 
     def _marcar_revisada(self, filas=None):
         """Da salida únicamente a avisos ámbar comprobados por una persona.
@@ -3441,8 +3455,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._siguiente_incidencia(desde=r if r >= 0 else None)
 
     def _eliminar_seleccion(self) -> None:
-        filas = sorted({i.row() for i in self.tabla.selectionModel().selectedRows()},
-                       reverse=True)
+        # Solo las que se ven (ver _filas_seleccionadas): nunca una oculta
+        # por el filtro o la búsqueda.
+        filas = sorted(self._filas_seleccionadas(), reverse=True)
         if not filas:
             self._avisar("Seleccione una o varias filas completas para "
                          "eliminarlas.", AVISO)

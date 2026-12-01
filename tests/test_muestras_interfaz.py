@@ -3,7 +3,6 @@ from facturas_excel import ventana_lectura
 import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import json
-from pathlib import Path
 from zipfile import ZipFile
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox, QFileDialog

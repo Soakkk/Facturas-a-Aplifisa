@@ -20,11 +20,6 @@ from facturas_excel.lote import (
 from facturas_excel.validacion import ERROR, OK, REVISAR
 
 
-# Se sigue exportando el nombre por compatibilidad; para usarlo, `escritorio()`
-# (con OneDrive el Escritorio de verdad no es «~\\Desktop»).
-ESCRITORIO = os.path.join(os.path.expanduser("~"), "Desktop")
-
-COLOR_ESTADO = {OK: QColor(SUCCESS), REVISAR: QColor(WARNING), ERROR: QColor(DANGER)}
 # Estados que se ven en la tabla. «Verificada» exige que las dos lecturas de
 # la IA coincidan y que todos los controles pasen; con una sola lectura, aunque
 # todo cuadre, la fila es «Sin verificar» (se puede exportar, pero se sabe que
