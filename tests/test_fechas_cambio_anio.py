@@ -224,3 +224,92 @@ def test_recoger_un_pdf_con_dos_anios_no_queda_listo(recoger_en_enero, tmp_path,
     assert c.nif == "B12345674" and c.ejercicio
     assert not c.listo
     assert any("2026 y de 2027" in d for d in c.dudas)
+
+
+# ------------------------------- 5. taco de diciembre con facturas de enero
+def _taco_de_diciembre():
+    """Cuatro de diciembre de 2026 y una de enero de 2027 (dos líneas)."""
+    facturas = [_factura(num_factura=f"D-{i}", documento_id=f"d{i}",
+                         fecha=f"{10 + i}/12/2026") for i in range(4)]
+    enero = dict(num_factura="E-1", documento_id="e1", fecha="04/01/2027",
+                 nombre="PROVEEDOR DE ENERO", total_impreso=231.0,
+                 lineas_factura=2)
+    facturas.insert(2, _factura(**enero))
+    facturas.insert(3, _factura(pct_iva=10.0, cuota_iva=10.0, **enero))
+    return _ventana(*facturas)
+
+
+def _pulsar(monkeypatch, texto, vistos=None):
+    from PySide6.QtWidgets import QMessageBox
+
+    def pulsar(caja):
+        if vistos is not None:
+            vistos.append(caja.text() + "\n" + caja.informativeText())
+        next(b for b in caja.buttons() if texto in b.text()).click()
+
+    monkeypatch.setattr(QMessageBox, "exec", pulsar)
+
+
+def test_el_aviso_rojo_ofrece_las_facturas_de_otro_anio():
+    v = _taco_de_diciembre()
+    assert v._ejercicio_lote == 2026
+    assert [r for r in range(len(v.filas)) if v.filas[r].estado == "error"] == [2, 3]
+    assert not v.btn_otro_anio.isHidden()
+    assert v.btn_otro_anio.text() == "1 factura de otro año…"
+    solo_2026 = _ventana(_factura())
+    assert solo_2026.btn_otro_anio.isHidden()
+
+
+def test_dejar_fuera_las_del_otro_anio_con_deshacer(monkeypatch):
+    v = _taco_de_diciembre()
+    vistos = []
+    _pulsar(monkeypatch, "Dejar fuera", vistos)
+    v.btn_otro_anio.click()
+    # El aviso dice cuáles son: número, proveedor y fecha.
+    assert "El lote es de 2026 (4 facturas), pero una es de 2027" in vistos[0]
+    assert "E-1 · PROVEEDOR DE ENERO · 04/01/2027" in vistos[0]
+    assert [x.factura.num_factura for x in v.filas] == ["D-0", "D-1", "D-2", "D-3"]
+    assert not any(x.estado == "error" for x in v.filas)
+    assert v.btn_otro_anio.isHidden()
+    aviso = v.banda.lbl.text()
+    assert "E-1 · PROVEEDOR DE ENERO · 04/01/2027" in aviso and "trimestre" in aviso
+    assert v.banda.fijo()
+    # Deshacer las devuelve a su sitio, las dos líneas.
+    v.banda.btn_deshacer.click()
+    assert [x.factura.num_factura for x in v.filas] == [
+        "D-0", "D-1", "E-1", "E-1", "D-2", "D-3"]
+    assert not any(x.factura.eliminada for x in v.filas)
+
+
+def test_exportar_con_facturas_de_otro_anio_ofrece_dejarlas_fuera(monkeypatch):
+    v = _taco_de_diciembre()
+    vistos = []
+    _pulsar(monkeypatch, "Cancelar", vistos)
+    v._exportar_todo()
+    assert len(vistos) == 1 and "E-1 · PROVEEDOR DE ENERO" in vistos[0]
+    assert len(v.filas) == 6                      # cancelar no toca nada
+    _pulsar(monkeypatch, "Dejar fuera", vistos)
+    v._exportar_todo()
+    assert len(v.filas) == 4 and not v._filas_de_otro_anio()
+
+
+def test_se_puede_elegir_el_ejercicio_del_lote(monkeypatch):
+    v = _taco_de_diciembre()
+    vistos = []
+    _pulsar(monkeypatch, "El lote es de 2027", vistos)
+    v._decidir_otro_anio()
+    assert v._ejercicio_lote == 2027
+    assert [r for r in range(len(v.filas)) if v.filas[r].estado == "error"] == [0, 1, 4, 5]
+    assert v._periodo_lote.ejercicio == 2027 and v._periodo_lote.trimestre == 1
+    # La elección se guarda con la sesión y aguanta otra revisión.
+    assert v._datos_sesion()["ejercicio_elegido"] == 2027
+    v._revalidar_todo()
+    assert v._ejercicio_lote == 2027
+    # Ahora las que sobran son las de diciembre.
+    _pulsar(monkeypatch, "Dejar fuera las 4 de 2026", vistos)
+    v._decidir_otro_anio()
+    assert [x.factura.num_factura for x in v.filas] == ["E-1", "E-1"]
+    # Sin facturas de ese año, la elección no se arrastra al lote siguiente.
+    v.tabla.item(0, C_FECHA).setText("04/01/2026")
+    v.tabla.item(1, C_FECHA).setText("04/01/2026")
+    assert v._ejercicio_lote == 2026 and v._ejercicio_elegido is None

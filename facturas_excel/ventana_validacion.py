@@ -18,7 +18,8 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QPageLayout, QPageSize, QPdfWriter, QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QHeaderView, QMenu, QTableWidgetItem,
+    QApplication, QFileDialog, QHeaderView, QMenu, QMessageBox,
+    QTableWidgetItem,
 )
 
 from facturas_excel import ajustes, fiscal, historial, registro_facturas
@@ -327,7 +328,20 @@ class ValidacionMixin:
         return ("fila", fila)
 
     def _calcular_ejercicio_lote(self):
-        """Ejercicio de trabajo: el más frecuente, contando facturas únicas."""
+        """Ejercicio de trabajo: el que ha elegido la persona si en el lote
+        hay facturas de ese año; si no, el más frecuente."""
+        ejercicios = self._ejercicios_del_lote()
+        elegido = getattr(self, "_ejercicio_elegido", None)
+        if elegido is not None and elegido not in ejercicios:
+            # Ya no queda ninguna de ese año (se vació el lote, se corrigió
+            # la fecha): la elección no vale para el lote siguiente.
+            elegido = self._ejercicio_elegido = None
+        if elegido is not None:
+            return elegido
+        return ejercicios.most_common(1)[0][0] if ejercicios else None
+
+    def _ejercicios_del_lote(self) -> Counter:
+        """Cuántas facturas (no líneas) hay de cada año."""
         ejercicios = []
         vistas = set()
         for r in range(self.tabla.rowCount()):
@@ -339,8 +353,147 @@ class ValidacionMixin:
             fecha = fecha_de(f.fecha)
             if fecha:
                 ejercicios.append(fecha.year)
-        return (Counter(ejercicios).most_common(1)[0][0]
-                if ejercicios else None)
+        return Counter(ejercicios)
+
+    def _del_ejercicio_del_lote(self, facturas: list) -> list:
+        """Para proponer el trimestre: con el ejercicio elegido a mano, solo
+        cuentan sus facturas (si no, mandaría otra vez el año más frecuente)."""
+        elegido = getattr(self, "_ejercicio_elegido", None)
+        if elegido is None:
+            return facturas
+        return [f for f in facturas
+                if (fecha_de(f.fecha) or date.min).year == elegido] or facturas
+
+    # ---------- el taco de diciembre con facturas de enero ----------
+    def _filas_de_otro_anio(self) -> list[int]:
+        """Las líneas cuya fecha es de un año que no es el del lote."""
+        return [r for r, registro in enumerate(self.filas)
+                if self._aviso_ejercicio(registro.factura)]
+
+    def _facturas_de_otro_anio(self) -> list[tuple]:
+        """(año, nº, nombre, fecha) de cada factura de otro año, una vez."""
+        salida, vistas = [], set()
+        for r in self._filas_de_otro_anio():
+            f = self.filas[r].factura
+            clave = self._clave_factura_para_ejercicio(f, r)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            salida.append((fecha_de(f.fecha).year, f.num_factura or "sin nº",
+                           f.nombre or "sin nombre", f.fecha))
+        return salida
+
+    @staticmethod
+    def _lista_de_otro_anio(facturas, tope: int = 12) -> str:
+        lineas = [f"{numero} · {nombre} · {fecha}"
+                  for _anio, numero, nombre, fecha in facturas[:tope]]
+        if len(facturas) > tope:
+            lineas.append(f"… y {len(facturas) - tope} más")
+        return "\n".join(lineas)
+
+    def _pintar_boton_otro_anio(self) -> None:
+        """El botón del aviso rojo solo está cuando hay facturas de otro año."""
+        if hasattr(self, "btn_otro_anio"):
+            n = len(self._facturas_de_otro_anio())
+            self.btn_otro_anio.setVisible(bool(n))
+            self.btn_otro_anio.setText(
+                f"{n} factura{'s' if n != 1 else ''} de otro año…")
+
+    def _decidir_otro_anio(self) -> bool:
+        """Qué hacer con las facturas de otro año: dejarlas fuera del lote
+        (con Deshacer) o decir que el ejercicio del lote es el suyo.
+
+        En rojo «AÑO DISTINTO» no se pueden confirmar y bloquean Exportar: en
+        el taco de diciembre con dos facturas de enero la única salida era
+        borrarlas una a una. Devuelve si se ha cambiado algo."""
+        otras = self._facturas_de_otro_anio()
+        if not otras:
+            return False
+        ejercicio = self._ejercicio_lote
+        por_anio = Counter(anio for anio, *_ in otras)
+        del_lote = self._ejercicios_del_lote()[ejercicio]
+        n = len(otras)
+        anios = " y ".join(str(a) for a in sorted(por_anio))
+        caja = QMessageBox(self)
+        caja.setIcon(QMessageBox.Warning)
+        caja.setWindowTitle("Facturas de otro año")
+        caja.setText(
+            f"El lote es de {ejercicio} ({del_lote} factura"
+            f"{'s' if del_lote != 1 else ''}), pero "
+            + (f"{n} son de {anios}:" if n > 1 else f"una es de {anios}:"))
+        caja.setInformativeText(
+            self._lista_de_otro_anio(otras)
+            + "\n\nSi la fecha está mal leída, cancele y corríjala en la "
+            "tabla. Si son de verdad de otro año, déjelas fuera de este lote "
+            "(se pueden recuperar con «Deshacer») y páselas con su trimestre.")
+        fuera = caja.addButton(
+            f"Dejar fuera las {n} de {anios}" if n > 1
+            else f"Dejar fuera la de {anios}", QMessageBox.AcceptRole)
+        # Hoy gana el año con más facturas: si el lote es el de enero y las
+        # que se han colado son las de diciembre, se le da la vuelta.
+        cambiar = {caja.addButton(f"El lote es de {anio}", QMessageBox.ActionRole):
+                   anio for anio in sorted(por_anio)}
+        cancelar = caja.addButton("Cancelar", QMessageBox.RejectRole)
+        caja.setDefaultButton(cancelar)
+        caja.exec()
+        pulsado = caja.clickedButton()
+        if pulsado is fuera:
+            self._dejar_fuera_otro_anio()
+            return True
+        if pulsado in cambiar:
+            self._elegir_ejercicio_lote(cambiar[pulsado])
+            return True
+        return False
+
+    def _elegir_ejercicio_lote(self, ejercicio) -> None:
+        """El ejercicio del lote lo dice la persona (None: el más frecuente)."""
+        self._ejercicio_elegido = ejercicio
+        self._revalidar_todo()
+        if ejercicio is not None:
+            self._avisar(f"El ejercicio del lote es {ejercicio}. Las facturas "
+                         "de otro año salen en rojo.", AVISO)
+
+    def _dejar_fuera_otro_anio(self) -> None:
+        """Quita del lote las facturas de otro año (todas sus líneas), como
+        «Eliminar» con las filas seleccionadas, y dice cuáles son para
+        pasarlas con su trimestre. Se recuperan con «Deshacer»."""
+        filas = sorted(self._filas_de_otro_anio(), reverse=True)
+        if not filas:
+            return
+        otras = self._facturas_de_otro_anio()
+        self._guardar_muestra_revision()
+        self._invalidar_contraste_registro()
+        self._ultimo_borrado = []
+        bloqueadas = self.tabla.blockSignals(True)
+        try:
+            for fila in filas:
+                registro = self.filas[fila]
+                for fuente in registro.get("fuentes", [registro["factura"]]):
+                    fuente.eliminada = True
+                self._ultimo_borrado.append({
+                    "registro": registro, "tipo": registro.tipo, "posicion": fila})
+                self.tabla.removeRow(fila)
+                self.filas.pop(fila)
+        finally:
+            self.tabla.blockSignals(bloqueadas)
+        self._ultimo_borrado.reverse()
+        self.btn_deshacer_borrado.setEnabled(True)
+        self.btn_deshacer_borrado.setVisible(True)
+        self._distribuir_herramientas(self.width())
+        self._revalidar_todo()
+        self._aplicar_filtro()
+        self._mostrar_miniatura()
+        n = len(otras)
+        anios = " y ".join(str(a) for a in sorted({anio for anio, *_ in otras}))
+        texto = (f"Fuera del lote {n} factura{'s' if n > 1 else ''} de {anios}, "
+                 "para pasarla" + ("s" if n > 1 else "") + " con su trimestre: "
+                 + "; ".join(f"{numero} · {nombre} · {fecha}"
+                             for _a, numero, nombre, fecha in otras[:6])
+                 + (f"; y {n - 6} más" if n > 6 else "") + ".")
+        self.lbl_estado.setText(texto)
+        # Fijo hasta cerrarlo: es la lista de lo que queda por pasar.
+        self._avisar(texto, AVISO, deshacer=self._deshacer_borrado, segundos=0,
+                     del_lote=True)
 
     def _rectificada_fuera_del_lote(self, f: Factura, tipo: str,
                                     facturas) -> str:
@@ -548,6 +701,7 @@ class ValidacionMixin:
     def _pintar_alerta(self):
         """Banner rojo arriba con las duplicadas y las sustituidas: las dos
         acaban registrando dos veces el mismo gasto si se cuelan."""
+        self._pintar_boton_otro_anio()
         avisos = []
         for r, original in sorted(self._duplicados.items()):
             f = self.filas[r]["factura"]
