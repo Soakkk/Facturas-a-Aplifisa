@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHeaderView,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QProgressBar, QPushButton, QProgressDialog, QScrollArea,
-    QSizePolicy, QSplitter, QTableWidget, QToolButton,
+    QSizePolicy, QTableWidget, QToolButton,
     QVBoxLayout, QWidget, QGridLayout,
 )
 
@@ -77,7 +77,7 @@ from facturas_excel.tabla_facturas import (  # noqa: F401
     CAMPO_DE_COLUMNA, COLS, COLUMNAS_IRPF, C_BASE, C_BASE_IRPF, C_BASE_RE,
     C_BLOQUE, C_CUENTA, C_CUOTA, C_CUOTA_IRPF, C_CUOTA_RE, C_ESTADO, C_FECHA,
     C_GXX, C_NIF, C_NOMBRE, C_NUM, C_PCT, C_PCT_IRPF, C_PCT_RE, C_TIPO, C_TOTAL,
-    ComboSinRueda, TablaFacturas, fmt, parse_numero, valor_de_celda,
+    ComboSinRueda, TablaFacturas, parse_numero, valor_de_celda,
 )
 from facturas_excel.validacion import REVISAR, quitar_prefijo_es, validar_nif
 from facturas_excel.ventana_validacion import MENSAJES_DE_ESTADO
@@ -90,14 +90,14 @@ TODOS_LOS_MESES = "Todos los meses"
 MARGENES_TARJETA = (12, 10, 12, 10)
 ALTO_TITULO_TARJETA = 32
 from facturas_excel.ventana_comun import (  # noqa: F401
-    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, ESCRITORIO, Divisor, EtiquetaCliente,
+    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, Divisor, EtiquetaCliente,
     EtiquetaRecortada,
     ICONO_CORREGIDO, ICONO_ESTADO, ICONO_REVISADO, ICONO_SIN_VERIFICAR,
     TODOS_LOS_BLOQUES, _cabeceras_resumen, ruta_recurso,
     rutas_factura_de_mime,
 )
 from facturas_excel.hilos import (  # noqa: F401
-    HILOS, HiloActualizacion, HiloDescargaActualizacion, Worker, hilos_lectura,
+    HiloActualizacion, HiloDescargaActualizacion, Worker,
 )
 from facturas_excel.cinta import ICONO_CINTA, crear_cinta
 from facturas_excel import localizar

@@ -1062,14 +1062,6 @@ def periodo_de_listado(registro: Registro) -> Tuple[Optional[date], Optional[dat
     return inicio, date(ultima.year, mes_fin, calendar.monthrange(ultima.year, mes_fin)[1])
 
 
-def periodo_de_listados(registros: Iterable[Registro]) -> Tuple[Optional[date], Optional[date]]:
-    """El de varios listados juntos (del primero al último)."""
-    periodos = [p for p in (periodo_de_listado(r) for r in registros) if p[0]]
-    if not periodos:
-        return None, None
-    return min(p[0] for p in periodos), max(p[1] for p in periodos)
-
-
 def anios_a_cargar(periodos: Dict[str, Tuple[date, date]],
                    aplifisa: List[FacturaAplifisa]) -> Tuple[date, date]:
     """Los años del registro que hay que leer: los del periodo y los de

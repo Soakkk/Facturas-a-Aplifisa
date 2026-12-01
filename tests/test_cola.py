@@ -14,7 +14,6 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from facturas_excel import app as app_mod
 from facturas_excel.app import VentanaPrincipal
 
 _app = QApplication.instance() or QApplication([])

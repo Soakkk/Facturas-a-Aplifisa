@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -112,8 +111,3 @@ def lanzar_instalador(ruta: str) -> None:
         [ruta, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
         close_fds=True,
     )
-
-
-def descargar_y_lanzar(act: Actualizacion) -> None:
-    """Compatibilidad con el flujo anterior."""
-    lanzar_instalador(descargar(act))

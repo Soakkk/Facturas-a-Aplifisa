@@ -19,7 +19,6 @@ import fitz  # PyMuPDF
 from PIL import Image
 
 EXT_IMAGEN = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
-MIME = "image/jpeg"
 # Calidad del JPEG que se manda a leer. Con 80 la letra pequeña perdía en
 # cada vuelta (el escaneo ya viene en JPEG: NAPS2 lo guarda a 75). Gemini
 # cobra por los píxeles, no por los bytes, así que 90 cuesta lo mismo; solo

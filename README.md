@@ -204,7 +204,9 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m facturas_excel.app
 ```
 
-Release (exe + instalador + subida a GitHub): `python scripts/release.py`
+Publicar una versión: rama → PR → fusionar en `master` → en GitHub, Actions →
+«Pruebas y ejecutable Windows» → *Run workflow* sobre `master` con «publicar»
+marcado (ver `CLAUDE.md`). Las pruebas, el instalador y la release los hace el CI.
 
 ## Privacidad
 

@@ -226,16 +226,6 @@ QLabel#fichaLinea {{ color: {INK}; font-size: 12px; }}
 QLabel#fichaPie {{ color: {MUTED}; font-size: 11px; }}
 """
 
-ESTADO_OK = SUCCESS
-ESTADO_REVISAR = WARNING
-ESTADO_ERROR = DANGER
-ESTADO_REVISADO = ACCENT
-
-# Compatibilidad con nombres importados por app.py.
-NAVY = ACCENT
-NAVY_HOVER = ACCENT_HOVER
-WARNING_ = WARNING
-
 
 def aplicar_tema(app):
     app.setStyle("Fusion")

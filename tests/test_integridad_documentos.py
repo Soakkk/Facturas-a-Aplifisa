@@ -5,7 +5,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 from facturas_excel.app import VentanaPrincipal, C_BASE, C_CUOTA, C_TIPO, C_NOMBRE
 from facturas_excel.procesar import construir
-from facturas_excel.validacion import ERROR, OK
+from facturas_excel.validacion import OK
 
 _app = QApplication.instance() or QApplication([])
 

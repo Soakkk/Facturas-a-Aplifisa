@@ -16,7 +16,6 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from facturas_excel import ajustes, archivo
-from facturas_excel import app as app_mod
 from facturas_excel.app import C_BLOQUE, VentanaPrincipal
 from facturas_excel.modelo import Factura
 from facturas_excel.procesar import FacturaProcesada
