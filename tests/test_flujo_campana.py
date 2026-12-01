@@ -158,3 +158,90 @@ def test_el_filtro_por_motivo_deja_ver_y_confirmar_solo_esas():
     v._limpiar_filtros()
     assert not any(v.tabla.isRowHidden(r) for r in range(5))
     assert _opciones_motivo(v) == ["Todos los motivos", "1 · El total no cuadra"]
+
+
+# =====================================================================
+# 3. Un taco declarado al revés: un aviso, no uno por línea
+# =====================================================================
+def _ventas(n):
+    return [_factura(f"V-{i}", nombre="CLIENTE DEL CLIENTE SL", concepto="705",
+                     subclave=None) for i in range(1, n + 1)]
+
+
+def test_un_taco_declarado_al_reves_da_un_solo_aviso_con_su_boton():
+    v = _ventana(_ventas(5), tipo="venta", declarado="gastos")
+    # Ninguna línea en ámbar por eso: se dice una vez, en la banda.
+    assert not any("taco" in str(m) for f in v.filas for m in f.mensajes)
+    assert not v.banda.isHidden()
+    assert "parece de INGRESOS" in v.banda.lbl.text()
+    assert "5 de sus 5" in v.banda.lbl.text()
+    assert v.banda.btn_deshacer.text() == "Sí, es de ingresos"
+
+    v.banda.btn_deshacer.click()
+
+    assert v._bloques[0]["tipo_declarado"] == "ingresos"
+    assert not any("taco" in str(m) for f in v.filas for m in f.mensajes)
+    assert v.banda.btn_deshacer.text() == "Deshacer"
+    v.banda.btn_deshacer.click()
+    assert v._bloques[0]["tipo_declarado"] == "gastos"
+    # Ya se le dijo: no vuelve a salir en cada revisión del lote.
+    v.banda.ocultar()
+    v._revalidar_todo()
+    assert v.banda.isHidden()
+
+
+def test_en_un_taco_al_reves_se_senala_la_factura_que_no_va_con_las_demas():
+    v = _ventana(_ventas(5), tipo="venta", declarado="gastos")
+    v._anadir_fila(b"", _factura("G-1"), "gasto", "622", "G13", "", "b1")
+    v._revalidar_todo()
+    assert "parece de INGRESOS" in v.banda.lbl.text()
+    avisos = [[str(m) for m in f.mensajes if "taco" in str(m)] for f in v.filas]
+    assert avisos[:5] == [[]] * 5
+    assert "Casi todo su taco sale como ingresos" in avisos[5][0]
+
+
+def test_una_venta_colada_en_un_taco_de_gastos_sigue_con_su_aviso():
+    v = _ventana([_factura(f"G-{i}") for i in range(1, 6)], declarado="gastos")
+    v._anadir_fila(b"", _ventas(1)[0], "venta", "705", None, "", "b1")
+    v._revalidar_todo()
+    assert v.banda.isHidden()
+    assert any("Dijo que este taco era de GASTOS" in str(m)
+               for m in v.filas[5].mensajes)
+
+
+def test_el_aviso_del_taco_al_reves_espera_si_la_banda_esta_ocupada():
+    v = _ventana(_ventas(5), tipo="venta", declarado="gastos")
+    v._avisar("Otro aviso que hay que leer.", segundos=0)   # lo tapa
+    v._revalidar_todo()
+    assert v.banda.lbl.text() == "Otro aviso que hay que leer."
+    v.banda.btn_cerrar.click()
+    # Al cerrarlo vuelve el del taco, que nadie había cerrado.
+    assert "parece de INGRESOS" in v.banda.lbl.text()
+    v.banda.btn_cerrar.click()
+    v._revalidar_todo()
+    assert v.banda.isHidden()
+
+
+def test_escanear_propone_lo_contrario_del_ultimo_taco_del_lote():
+    from facturas_excel.dialogo_escaneo import DialogoEscaneo
+    v = _ventana([_factura("G-1")])
+    assert v._tipo_del_siguiente_taco() == "gastos"       # nada escaneado
+    v._bloques[0]["tipo_declarado"] = "gastos"
+    assert v._tipo_del_siguiente_taco() == "ingresos"
+    v._bloques.append({"nombre": "b2", "cliente": "CLIENTE PRUEBA",
+                       "nif": CLIENTE, "tipo_declarado": "ingresos",
+                       "procesadas": []})
+    assert v._tipo_del_siguiente_taco() == "gastos"
+    d = DialogoEscaneo([("hp-1", "HP LaserJet")], [], tipo="ingresos")
+    assert d.valores()["tipo"] == "ingresos"
+
+
+def test_el_dialogo_de_escanear_ya_no_pide_un_cliente_que_no_se_usaba():
+    from PySide6.QtWidgets import QLabel
+    from facturas_excel.dialogo_escaneo import DialogoEscaneo
+    d = DialogoEscaneo([("hp-1", "HP LaserJet")], ["CLIENTE PRUEBA"])
+    assert not hasattr(d, "combo_cliente")
+    rotulos = [x.text() for x in d.findChildren(QLabel)]
+    assert "Cliente:" not in rotulos
+    assert not any("CLIENTE_tipo_fecha" in t for t in rotulos)
+    assert d.valores()["tipo"] == "gastos"

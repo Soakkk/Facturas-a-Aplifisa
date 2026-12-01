@@ -507,6 +507,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         cuerpo.addWidget(self.alerta)
         self.banda = BandaAvisos(self)
         self.banda.quitado.connect(self._aviso_quitado)
+        self.banda.quitado.connect(self._taco_avisado)
         cuerpo.addWidget(self.banda)
         self.combo_filtro_registro = ComboSinRueda()
         self.combo_filtro_registro.addItem("Aplifisa: todas", "todas")
