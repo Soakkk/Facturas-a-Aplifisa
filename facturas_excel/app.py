@@ -244,6 +244,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if self._comprobar_updates:
             QTimer.singleShot(
                 1500, lambda: self._comprobar_actualizaciones(silencioso=True))
+            # ¿Siguen en Google los modelos de lectura? (una vez al día)
+            QTimer.singleShot(3000, self._comprobar_modelos_al_arrancar)
 
     def _crear_interfaz(self):
         self._timer_divisores = QTimer(self)

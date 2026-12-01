@@ -1055,6 +1055,44 @@ class LecturaMixin:
         self._guardar_tiempos(worker)
         self._iniciar_siguiente_cola()
 
+    # ---------- ¿siguen existiendo los modelos de lectura? ----------
+    def _comprobar_modelos_al_arrancar(self) -> None:
+        """Pregunta a Google, en un hilo de fondo y como mucho una vez al día,
+        si los modelos configurados siguen disponibles con la clave. Sin
+        clave, sin red o con cualquier fallo, no pasa nada."""
+        from facturas_excel import modelos_gemini
+        try:
+            if self._cerrando or not modelos_gemini.toca_comprobar():
+                return
+            api_key = leer_api_key()
+        except Exception:
+            return
+        if not api_key:
+            return
+        hilo = self._hilo_modelos = modelos_gemini.HiloModelos(api_key)
+        hilo.resultado.connect(self._on_modelos_comprobados)
+        hilo.start()
+
+    def _on_modelos_comprobados(self, resultado) -> None:
+        from facturas_excel import modelos_gemini
+        if self._cerrando:
+            return
+        try:
+            modelos_gemini.marcar_comprobado()
+        except Exception:
+            pass
+        aviso = modelos_gemini.texto_aviso(resultado.get("faltan") or [],
+                                           resultado.get("disponibles") or [])
+        if not aviso:
+            return
+
+        def abrir():
+            self._configurar_modelos()
+        # No es del lote: vaciarlo no quita el aviso (ver banda_avisos).
+        abrir.fuera_del_lote = True
+        self._avisar(aviso, AVISO, deshacer=abrir, segundos=0,
+                     boton="Modelos de lectura…")
+
     def _guardar_tiempos(self, worker) -> None:
         """Lo que tardó el bloque recién leído, para decirlo al acabar la cola."""
         resumen = getattr(worker, "tiempos", None)
