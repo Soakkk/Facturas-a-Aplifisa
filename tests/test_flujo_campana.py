@@ -645,3 +645,50 @@ def test_la_barra_de_estado_dice_ingresos_y_no_ventas():
     v = _ventana([_factura("F-1")])
     assert "Ingresos: 0" in v.lbl_estado.text()
     assert "Ventas" not in v.lbl_estado.text()
+
+
+# =====================================================================
+# 8. Un tique sin el NIF del cliente no lleva dos avisos para lo mismo
+# =====================================================================
+ROL = "Rol emisor/destinatario dudoso: revisa si es gasto o ingreso."
+
+
+def _tique(declarado, **extra):
+    v = _ventana([_factura("T-1", sin_nif_destinatario=True, **extra)],
+                 declarado=declarado)
+    v.filas[0].aviso = ROL
+    v._revalidar_todo()
+    return v, [str(m) for m in v.filas[0].mensajes]
+
+
+def test_un_tique_de_un_taco_de_gastos_solo_lleva_el_aviso_del_articulo_97():
+    v, mensajes = _tique("gastos")
+    assert not any("Rol emisor" in m for m in mensajes)
+    assert sum("no trae el NIF del cliente" in m for m in mensajes) == 1
+    assert _opciones_motivo(v) == [
+        "Todos los motivos", "1 · Sin NIF del cliente (art. 97)"]
+    assert v.filas[0].aviso == ROL            # lo guardado no se toca
+
+
+def test_sin_taco_declarado_la_duda_del_rol_se_sigue_diciendo():
+    for declarado in ("", "ingresos"):
+        _v, mensajes = _tique(declarado)
+        assert any("Rol emisor" in m for m in mensajes), declarado
+
+
+def test_si_el_emisor_pudiera_ser_el_cliente_la_duda_se_sigue_diciendo():
+    _v, mensajes = _tique("gastos", nombre="CLIENTE PRUEBA")
+    assert any("Rol emisor" in m for m in mensajes)
+    _v, mensajes = _tique("gastos", nif=CLIENTE)
+    assert any("Rol emisor" in m for m in mensajes)
+
+
+def test_el_resto_del_aviso_guardado_se_conserva():
+    v = _ventana([_factura("T-1", sin_nif_destinatario=True)], declarado="gastos")
+    v.filas[0].aviso = ROL.replace("ingreso", "venta") + (
+        " Cuenta 622 propuesta por palabras clave: compruebe el concepto.")
+    v._revalidar_todo()
+    mensajes = [str(m) for m in v.filas[0].mensajes]
+    assert not any("Rol emisor" in m for m in mensajes)
+    assert ("Cuenta 622 propuesta por palabras clave: compruebe el concepto."
+            in mensajes)

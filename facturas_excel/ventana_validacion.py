@@ -35,7 +35,7 @@ from facturas_excel.estilo import ACCENT_FAINT, INK
 # Totales: lo que vale cero, en gris claro.
 COLOR_CERO = "#9AA9B8"
 from facturas_excel.modelo import Factura
-from facturas_excel.procesar import normaliza_nif
+from facturas_excel.procesar import _es_el_cliente, normaliza_nif
 from facturas_excel.resumen import (
     eur, eur_con_signo, resumir, resumir_por_bloque,
 )
@@ -105,6 +105,13 @@ def aviso_sin_calculados(aviso: str) -> str:
     return sin_cuadre_antiguo(_sin_aviso_ejercicios_antiguo(aviso))
 
 
+# El aviso de procesar.construir cuando ni el NIF ni el nombre dicen quién es
+# el cliente en la factura (con «venta», el texto de antes de la 1.27).
+_ROL_DUDOSO = "Rol emisor/destinatario dudoso"
+_AVISO_ROL_DUDOSO = re.compile(
+    re.escape(_ROL_DUDOSO) + r": revisa si es gasto o (?:venta|ingreso)\.")
+
+
 class ValidacionMixin:
     def _revalidar_fila(self, r):
         if r < 0 or r >= len(self.filas):
@@ -126,8 +133,10 @@ class ValidacionMixin:
 
         aviso_guardado = aviso_sin_calculados(registro["aviso"])
         registro["aviso"] = aviso_guardado
-        if aviso_guardado:
-            msgs.append(aviso_guardado)
+        # Lo que se enseña; lo guardado no se toca (ver _sin_rol_repetido).
+        aviso_visible = self._sin_rol_repetido(r, f, aviso_guardado)
+        if aviso_visible:
+            msgs.append(aviso_visible)
             if estado == OK:
                 estado = REVISAR
         aviso_tipo = self._aviso_tipo(r)
@@ -228,6 +237,27 @@ class ValidacionMixin:
         self.tabla.resaltar(r, registro, estado, msgs)
         if not getattr(self, "_pasada", None):
             self._resumen()
+
+    def _sin_rol_repetido(self, r: int, f: Factura, aviso: str) -> str:
+        """El aviso guardado, sin «Rol emisor/destinatario dudoso» cuando no
+        hay duda: un tique sin el NIF del cliente, en un taco que la persona
+        dijo que era de GASTOS, emitido por otro (ni su NIF ni su nombre son
+        los del cliente). Es un gasto, y ya lleva su aviso del art. 97 (no
+        trae el NIF del cliente): con los dos, cada tique salía con dos
+        avisos para lo mismo. Sin taco declarado, o si el emisor pudiera ser
+        el cliente, la duda se sigue diciendo."""
+        if _ROL_DUDOSO not in aviso or self._tipo_fila(r) != "gasto" \
+                or not getattr(f, "sin_nif_destinatario", False):
+            return aviso
+        bloque = self.filas[r]["bloque"]
+        declarado = next((b.get("tipo_declarado", "") for b in self._bloques
+                          if b["nombre"] == bloque), "")
+        cliente_nif = normaliza_nif(getattr(self, "_cliente_nif", ""))
+        if declarado != "gastos" or not cliente_nif \
+                or normaliza_nif(f.nif) == cliente_nif \
+                or _es_el_cliente(f.nombre, getattr(self, "_cliente_nombre", "")):
+            return aviso
+        return " ".join(_AVISO_ROL_DUDOSO.sub(" ", aviso).split())
 
     @staticmethod
     def _estilo_presentacion(codigo: str):
