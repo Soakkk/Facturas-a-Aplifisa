@@ -565,13 +565,13 @@ def construir(datos: dict, cliente_nif: str, cliente_nombre: str = "",
         if es_emisor and not es_receptor:
             tipo, nombre, nif = "venta", r_nom, datos.get("receptor_nif")
             if not e_nif:
-                aviso = "El cliente figura como emisor sin NIF: confirma si es venta o gasto."
+                aviso = "El cliente figura como emisor sin NIF: confirma si es ingreso o gasto."
         elif es_receptor and not es_emisor:
             tipo, nombre, nif = "gasto", e_nom, datos.get("emisor_nif")
         else:
             # No se identifica con claridad -> asumir gasto y avisar.
             tipo, nombre, nif = "gasto", e_nom, datos.get("emisor_nif")
-            aviso = "Rol emisor/destinatario dudoso: revisa si es gasto o venta."
+            aviso = "Rol emisor/destinatario dudoso: revisa si es gasto o ingreso."
 
     # Un nombre coincidente no confirma un NIF explícito de otra persona.
     for rol, nom, leido in (("emisor", e_nom, e_nif),

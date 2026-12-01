@@ -68,7 +68,7 @@ def test_exporta_solo_el_excel_consolidado_en_el_escritorio(
     ventana._exportar_todo()
 
     nombres = [os.path.basename(ruta) for ruta in escritos]
-    assert nombres == ["GASTOS_CLIENTE PRUEBA.xlsx"]
+    assert nombres == ["GASTOS_3T-2026_CLIENTE PRUEBA.xlsx"]
     assert not any("parte_" in nombre for nombre in nombres)
     assert limpiezas == [("CLIENTE PRUEBA", "gasto")]
 
@@ -109,7 +109,7 @@ def _ventana_para_exportar(tmp_path, monkeypatch, numeros=("F-1",)):
 def test_un_excel_anterior_en_el_escritorio_no_impide_exportar(tmp_path, monkeypatch):
     """Antes el nombre era siempre el mismo: con el Excel anterior todavía en
     el Escritorio (abierto o sin importar) el nuevo no salía."""
-    anterior = tmp_path / "GASTOS_CLIENTE PRUEBA.xlsx"
+    anterior = tmp_path / "GASTOS_3T-2026_CLIENTE PRUEBA.xlsx"
     anterior.write_bytes(b"el de la otra vez")
     ventana, criticos = _ventana_para_exportar(tmp_path, monkeypatch, ("F-7",))
 
@@ -117,17 +117,17 @@ def test_un_excel_anterior_en_el_escritorio_no_impide_exportar(tmp_path, monkeyp
 
     assert not criticos
     assert anterior.read_bytes() == b"el de la otra vez"     # no se pisa
-    nuevo = tmp_path / "GASTOS_CLIENTE PRUEBA_2.xlsx"
+    nuevo = tmp_path / "GASTOS_3T-2026_CLIENTE PRUEBA_2.xlsx"
     assert nuevo.exists()
     from openpyxl import load_workbook
     libro = load_workbook(nuevo)
     assert "F-7" in [c.value for fila in libro.active.iter_rows() for c in fila]
     libro.close()
-    assert "GASTOS_CLIENTE PRUEBA_2.xlsx" in ventana.banda.historial[-1]
+    assert "GASTOS_3T-2026_CLIENTE PRUEBA_2.xlsx" in ventana.banda.historial[-1]
     assert "no se ha tocado" in ventana.banda.historial[-1]
     from facturas_excel import historial
     apunte = historial.buscar("", _factura("F-7"), "gasto", "CLIENTE PRUEBA")
-    assert apunte and apunte["excel"].endswith("GASTOS_CLIENTE PRUEBA_2.xlsx")
+    assert apunte and apunte["excel"].endswith("GASTOS_3T-2026_CLIENTE PRUEBA_2.xlsx")
 
     # Y otra exportación más tarde (otro bloque): «_3», sin tocar los otros.
     ventana._anadir_fila(b"", _factura("F-8"), "gasto", "622", "G13", "", "b1")
@@ -137,7 +137,7 @@ def test_un_excel_anterior_en_el_escritorio_no_impide_exportar(tmp_path, monkeyp
         por_tipo.__setitem__("gasto", [f for f in por_tipo["gasto"]
                                        if f.num_factura != "F-7"]) or True)
     ventana._exportar_todo()
-    assert (tmp_path / "GASTOS_CLIENTE PRUEBA_3.xlsx").exists()
+    assert (tmp_path / "GASTOS_3T-2026_CLIENTE PRUEBA_3.xlsx").exists()
     assert nuevo.exists() and anterior.exists()
 
 
@@ -168,16 +168,16 @@ def test_un_excel_que_no_cuadra_no_se_queda_con_el_nombre_bueno(tmp_path, monkey
     monkeypatch.setattr(ventana_aplifisa, "verificar_excel",
                         lambda *a, **_k: ["línea 2: el nº no coincide"])
     ventana._exportar_todo()
-    assert criticos and "NO IMPORTAR - GASTOS_CLIENTE PRUEBA.xlsx" in criticos[-1][2]
+    assert criticos and "NO IMPORTAR - GASTOS_3T-2026_CLIENTE PRUEBA.xlsx" in criticos[-1][2]
     assert sorted(p.name for p in tmp_path.glob("*.xlsx")) == [
-        "NO IMPORTAR - GASTOS_CLIENTE PRUEBA.xlsx"]
+        "NO IMPORTAR - GASTOS_3T-2026_CLIENTE PRUEBA.xlsx"]
 
     # Corregido el problema, el bueno sale con su nombre de siempre.
     monkeypatch.setattr(ventana_aplifisa, "verificar_excel", verificar)
     criticos.clear()
     ventana._exportar_todo()
     assert not criticos
-    assert (tmp_path / "GASTOS_CLIENTE PRUEBA.xlsx").exists()
+    assert (tmp_path / "GASTOS_3T-2026_CLIENTE PRUEBA.xlsx").exists()
 
 
 def test_si_falla_archivar_el_excel_bueno_se_anuncia_igual(tmp_path, monkeypatch):
@@ -192,13 +192,13 @@ def test_si_falla_archivar_el_excel_bueno_se_anuncia_igual(tmp_path, monkeypatch
     assert not criticos
     final = ventana.banda.historial[-1]
     assert "Exportación terminada y comprobada" in final
-    assert "GASTOS_CLIENTE PRUEBA.xlsx" in final
+    assert "GASTOS_3T-2026_CLIENTE PRUEBA.xlsx" in final
     assert "no se pudo poner al día el archivo del cliente" in final
 
 
 def test_si_no_se_puede_quitar_lo_creado_se_dice_cual(tmp_path, monkeypatch):
     """En Windows un archivo en uso no se deja borrar ni renombrar."""
-    ruta = tmp_path / "GASTOS_CLIENTE PRUEBA.xlsx"
+    ruta = tmp_path / "GASTOS_3T-2026_CLIENTE PRUEBA.xlsx"
     ruta.write_bytes(b"a medias")
 
     def en_uso(*_a):
@@ -208,7 +208,7 @@ def test_si_no_se_puede_quitar_lo_creado_se_dice_cual(tmp_path, monkeypatch):
         m.setattr(ventana_aplifisa.os, "replace", en_uso)
         texto = ventana_aplifisa.AplifisaMixin._retirar_excel_fallidos(
             [str(ruta)], borrar=True)
-    assert "No se ha podido quitar «GASTOS_CLIENTE PRUEBA.xlsx»" in texto
+    assert "No se ha podido quitar «GASTOS_3T-2026_CLIENTE PRUEBA.xlsx»" in texto
     assert "NO lo importe" in texto
     # Si sí se puede, desaparece sin más.
     assert ventana_aplifisa.AplifisaMixin._retirar_excel_fallidos(

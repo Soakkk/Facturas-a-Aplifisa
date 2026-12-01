@@ -41,7 +41,8 @@ class ArchivoMixin:
                 "está encendida y conectada, y vuelva a intentarlo.\n\n"
                 "Mientras tanto puede usar «Abrir PDF o imágenes».")
             return
-        dialogo = DialogoEscaneo(disponibles, nombres_conocidos(), self)
+        dialogo = DialogoEscaneo(disponibles, nombres_conocidos(), self,
+                                 tipo=self._tipo_del_siguiente_taco())
         if dialogo.exec() != QDialog.Accepted:
             return
         dialogo.recordar()
@@ -65,6 +66,17 @@ class ArchivoMixin:
         self._hilo_escaneo.terminado.connect(self._on_escaneo_hecho)
         self._hilo_escaneo.fallo.connect(self._on_escaneo_fallo)
         self._hilo_escaneo.start()
+
+    def _tipo_del_siguiente_taco(self) -> str:
+        """Lo que se propone al escanear: lo contrario del último taco
+        escaneado de este lote (tras los gastos de un cliente vienen sus
+        ingresos). Con el lote vacío, gastos."""
+        declarados = [b.get("tipo_declarado", "") for b in self._bloques]
+        # Y lo escaneado que aún espera turno o se está leyendo.
+        declarados += [e.get("tipo_declarado", "")
+                       for e in self._elementos_de_la_cola()]
+        ultimo = next((t for t in reversed(declarados) if t), "")
+        return "ingresos" if ultimo == "gastos" else "gastos"
 
     # ---------- archivo: recoger sueltos y expedientes ----------
 

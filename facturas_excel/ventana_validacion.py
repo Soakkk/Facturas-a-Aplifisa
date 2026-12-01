@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from facturas_excel import ajustes, fiscal, historial, registro_facturas
 from facturas_excel.rutas import escritorio
-from facturas_excel.banda_avisos import AVISO
+from facturas_excel.banda_avisos import AVISO, EXITO
 from facturas_excel.clientes import (
     DESGLOSE, TOTAL, puede_tributar_irpf, regimen_recargo,
 )
@@ -36,7 +36,7 @@ from facturas_excel.estilo import ACCENT_FAINT, INK
 # Totales: lo que vale cero, en gris claro.
 COLOR_CERO = "#9AA9B8"
 from facturas_excel.modelo import Factura
-from facturas_excel.procesar import normaliza_nif
+from facturas_excel.procesar import _es_el_cliente, normaliza_nif
 from facturas_excel.resumen import (
     eur, eur_con_signo, resumir, resumir_por_bloque,
 )
@@ -106,6 +106,13 @@ def aviso_sin_calculados(aviso: str) -> str:
     return sin_cuadre_antiguo(_sin_aviso_ejercicios_antiguo(aviso))
 
 
+# El aviso de procesar.construir cuando ni el NIF ni el nombre dicen quién es
+# el cliente en la factura (con «venta», el texto de antes de la 1.27).
+_ROL_DUDOSO = "Rol emisor/destinatario dudoso"
+_AVISO_ROL_DUDOSO = re.compile(
+    re.escape(_ROL_DUDOSO) + r": revisa si es gasto o (?:venta|ingreso)\.")
+
+
 class ValidacionMixin:
     def _revalidar_fila(self, r):
         if r < 0 or r >= len(self.filas):
@@ -127,8 +134,10 @@ class ValidacionMixin:
 
         aviso_guardado = aviso_sin_calculados(registro["aviso"])
         registro["aviso"] = aviso_guardado
-        if aviso_guardado:
-            msgs.append(aviso_guardado)
+        # Lo que se enseña; lo guardado no se toca (ver _sin_rol_repetido).
+        aviso_visible = self._sin_rol_repetido(r, f, aviso_guardado)
+        if aviso_visible:
+            msgs.append(aviso_visible)
             if estado == OK:
                 estado = REVISAR
         aviso_tipo = self._aviso_tipo(r)
@@ -229,6 +238,27 @@ class ValidacionMixin:
         self.tabla.resaltar(r, registro, estado, msgs)
         if not getattr(self, "_pasada", None):
             self._resumen()
+
+    def _sin_rol_repetido(self, r: int, f: Factura, aviso: str) -> str:
+        """El aviso guardado, sin «Rol emisor/destinatario dudoso» cuando no
+        hay duda: un tique sin el NIF del cliente, en un taco que la persona
+        dijo que era de GASTOS, emitido por otro (ni su NIF ni su nombre son
+        los del cliente). Es un gasto, y ya lleva su aviso del art. 97 (no
+        trae el NIF del cliente): con los dos, cada tique salía con dos
+        avisos para lo mismo. Sin taco declarado, o si el emisor pudiera ser
+        el cliente, la duda se sigue diciendo."""
+        if _ROL_DUDOSO not in aviso or self._tipo_fila(r) != "gasto" \
+                or not getattr(f, "sin_nif_destinatario", False):
+            return aviso
+        bloque = self.filas[r]["bloque"]
+        declarado = next((b.get("tipo_declarado", "") for b in self._bloques
+                          if b["nombre"] == bloque), "")
+        cliente_nif = normaliza_nif(getattr(self, "_cliente_nif", ""))
+        if declarado != "gastos" or not cliente_nif \
+                or normaliza_nif(f.nif) == cliente_nif \
+                or _es_el_cliente(f.nombre, getattr(self, "_cliente_nombre", "")):
+            return aviso
+        return " ".join(_AVISO_ROL_DUDOSO.sub(" ", aviso).split())
 
     @staticmethod
     def _estilo_presentacion(codigo: str):
@@ -567,22 +597,107 @@ class ValidacionMixin:
         declarado = next((b.get("tipo_declarado", "") for b in self._bloques
                           if b["nombre"] == bloque), "")
         esperado = {"gastos": "gasto", "ingresos": "venta"}.get(declarado)
-        if esperado and tipo != esperado:
-            return (f"Dijo que este taco era de "
-                    f"{'GASTOS' if esperado == 'gasto' else 'INGRESOS'} y esta "
-                    f"factura sale como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
-                    f"compruebe si está bien")
-        # Sin taco declarado: la que se sale de lo que hace todo su bloque.
         pasada = getattr(self, "_pasada", None)
         if pasada:
             cuenta = pasada["por_bloque"].get(bloque, Counter())
         else:
             cuenta = Counter(self._tipo_fila(i) for i in range(len(self.filas))
                              if self.filas[i]["bloque"] == bloque)
+        if esperado and self._taco_al_reves(cuenta, esperado):
+            # El taco entero se declaró al revés: se dice UNA vez, en la
+            # banda (ver _ofrecer_taco_al_reves), y no en cada una de sus
+            # líneas. Aquí se señala la rara: la que no va con las demás.
+            if tipo != esperado:
+                return ""
+            return ("Casi todo su taco sale como "
+                    f"{'ingresos' if tipo == 'gasto' else 'gastos'} y esta "
+                    f"factura como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
+                    "compruébela")
+        if esperado and tipo != esperado:
+            return (f"Dijo que este taco era de "
+                    f"{'GASTOS' if esperado == 'gasto' else 'INGRESOS'} y esta "
+                    f"factura sale como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
+                    f"compruebe si está bien")
+        # Sin taco declarado: la que se sale de lo que hace todo su bloque.
         if sum(cuenta.values()) >= 5 and cuenta[tipo] == 1:
             return ("Es la única factura de su bloque que sale como "
                     f"{'gasto' if tipo == 'gasto' else 'ingreso'}: compruébela")
         return ""
+
+    @staticmethod
+    def _taco_al_reves(cuenta, esperado: str) -> bool:
+        """Si el taco contradice casi entero (el 80 % o más de sus líneas) lo
+        que se dijo al escanearlo. Con una o dos líneas no se sabe: ahí cada
+        una lleva su aviso, como siempre."""
+        total = sum(cuenta.values())
+        contrarias = total - cuenta[esperado]
+        return total >= 3 and contrarias * 5 >= total * 4
+
+    def _tacos_al_reves(self) -> list:
+        """[(bloque, líneas contrarias, líneas)] de los tacos declarados al
+        revés."""
+        por_bloque = {}
+        for r, registro in enumerate(self.filas):
+            por_bloque.setdefault(registro.bloque, Counter())[self._tipo_fila(r)] += 1
+        salida = []
+        for bloque in self._bloques:
+            esperado = {"gastos": "gasto", "ingresos": "venta"}.get(
+                bloque.get("tipo_declarado", ""))
+            cuenta = por_bloque.get(bloque["nombre"], Counter())
+            if esperado and self._taco_al_reves(cuenta, esperado):
+                total = sum(cuenta.values())
+                salida.append((bloque, total - cuenta[esperado], total))
+        return salida
+
+    def _ofrecer_taco_al_reves(self, *_texto) -> None:
+        """Un solo aviso por taco declarado al revés, con el botón que lo
+        corrige. La banda enseña un aviso cada vez: si está ocupada, se
+        espera a que quede libre (cada revisión del lote lo vuelve a mirar),
+        y un taco se da por avisado cuando la persona cierra su aviso."""
+        if not hasattr(self, "banda") or not self.banda.isHidden() \
+                or getattr(self, "_cerrando", False):
+            return
+        for bloque, contrarias, total in self._tacos_al_reves():
+            if bloque.get("reves_avisado"):
+                continue
+            dicho = bloque["tipo_declarado"]
+            parece = "ingresos" if dicho == "gastos" else "gastos"
+            texto = (f"Este taco parece de {parece.upper()}: se escaneó como "
+                     f"de {dicho} («{bloque['nombre']}»), pero {contrarias} de "
+                     f"sus {total} líneas salen como {parece}.")
+
+            def corregir(bloque=bloque, parece=parece, dicho=dicho):
+                self._declarar_taco(bloque, parece, antes=dicho)
+            corregir.taco_al_reves = bloque
+            self._avisar(texto, AVISO, deshacer=corregir, segundos=0,
+                         boton=f"Sí, es de {parece}", del_lote=True)
+            self._texto_taco_al_reves = (texto, bloque)
+            return
+
+    def _taco_avisado(self, texto: str) -> None:
+        """La persona ha cerrado el aviso del taco al revés (o ha pulsado su
+        botón): ya no se repite. Y si queda otro taco igual, va ahora."""
+        dicho, bloque = getattr(self, "_texto_taco_al_reves", ("", None))
+        if bloque is not None and texto == dicho:
+            bloque["reves_avisado"] = True
+            self._texto_taco_al_reves = ("", None)
+        self._ofrecer_taco_al_reves()
+
+    def _declarar_taco(self, bloque, tipo: str, antes: str = "") -> None:
+        """Corrige lo que se dijo al escanear un taco («gastos»/«ingresos»).
+        Las facturas no cambian de lado (eso lo decide el NIF del cliente):
+        cambia con qué se comparan."""
+        bloque["tipo_declarado"] = tipo
+        bloque["reves_avisado"] = True
+        self._revalidar_todo()
+        if not antes:
+            return
+
+        def deshacer():
+            if any(b is bloque for b in self._bloques):
+                self._declarar_taco(bloque, antes)
+        self._avisar(f"El taco «{bloque['nombre']}» queda como de {tipo}.",
+                     EXITO, deshacer=deshacer)
 
     def _cliente_es_transportista(self) -> bool:
         """Detecta la actividad en el nombre fiscal o comercial del emisor."""
@@ -697,6 +812,7 @@ class ValidacionMixin:
         self._timer_muestras.start()
         if hasattr(self, "_timer_sesion"):
             self._timer_sesion.start()
+        self._ofrecer_taco_al_reves()
 
     def _pintar_alerta(self):
         """Banner rojo arriba con las duplicadas y las sustituidas: las dos
@@ -779,7 +895,7 @@ class ValidacionMixin:
         revisar, errores = vistas.count(POR_REVISAR), vistas.count(CON_ERROR)
         self.lbl_estado.setText(
             "Lote vacío. Cargue o escanee facturas para empezar." if not vistas else
-            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ventas: {len(vistas) - n_g}  ·  "
+            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ingresos: {len(vistas) - n_g}  ·  "
             f"Correctas: {len(vistas) - revisar - errores} · Revisar: {revisar} · "
             f"Errores: {errores}")
         self._pintar_resumen()
@@ -972,6 +1088,7 @@ class ValidacionMixin:
         if mes is None:
             return "filtro activo"
         otros = (self.combo_filtro_estado.currentIndex()
+                 or self.combo_filtro_motivo.currentData() is not None
                  or not self.botones_tipo["todos"].isChecked()
                  or self.combo_filtro_bloque.currentText() != TODOS_LOS_BLOQUES
                  or self.txt_buscar.text().strip()
