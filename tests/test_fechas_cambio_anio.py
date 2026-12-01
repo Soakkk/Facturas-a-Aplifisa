@@ -165,3 +165,62 @@ def test_los_huecos_por_anio_no_repiten_ni_inventan():
     facturas = _ventas(("95", "20/12/2026"), ("96", "22/12/2026"),
                        ("98", "30/12/2026"))
     assert len(_huecos(facturas)) == 1
+
+
+# ------------------------------------------------ 3. «Recoger sueltos»
+class _Enero(date):
+    @classmethod
+    def today(cls):
+        return cls(2027, 1, 20)
+
+
+@pytest.fixture
+def recoger_en_enero(monkeypatch):
+    from facturas_excel import recoger
+    monkeypatch.setattr(recoger, "date", _Enero)
+    return recoger
+
+
+def test_recoger_no_cuenta_las_fechas_posteriores_a_hoy(recoger_en_enero):
+    recoger = recoger_en_enero
+    # Factura de diciembre con dos vencimientos de este año, aún por llegar:
+    # antes ganaba 2027 (dos fechas «de este año» contra una).
+    texto = "Fecha: 28/12/2026  Vencimientos: 28/02/2027 y 28/03/2027"
+    assert recoger._ejercicio_del_texto(texto) == 2026
+    assert recoger._duda_de_dos_anos(texto) == ""
+    assert recoger._ejercicio_del_texto("Fecha 31/02/2026") is None   # no existe
+
+
+def test_recoger_deja_en_duda_el_documento_con_dos_anios(recoger_en_enero):
+    recoger = recoger_en_enero
+    conocidos = {"B12345674": "TALLERES PRUEBA SL"}
+    texto = ("FACTURA F-1\nEmisor NIF: 12345678Z\nCliente: CIF B12345674\n"
+             "Fecha: 04/01/2027\nSuministro del 01/12/2026 al 31/12/2026")
+    c = recoger.Candidato(ruta="suelta.pdf")
+    recoger.identificar_por_datos(
+        c, recoger._nifs_del_texto(texto), recoger._ejercicio_del_texto(texto),
+        conocidos, "NIF en el texto del PDF")
+    assert c.listo and c.ejercicio == 2026          # lo de antes: sin avisar
+    assert "2026 y de 2027" in recoger._duda_de_dos_anos(texto)
+
+
+def test_recoger_un_pdf_con_dos_anios_no_queda_listo(recoger_en_enero, tmp_path,
+                                                      monkeypatch):
+    import fitz
+    recoger = recoger_en_enero
+    monkeypatch.setattr(recoger, "clientes_conocidos",
+                        lambda _base: {"B12345674": "TALLERES PRUEBA SL"})
+    lineas = ["FACTURA F-1", "Emisor NIF: 12345678Z", "Proveedor de ejemplo",
+              "Cliente: CIF B12345674", "Fecha: 04/01/2027",
+              "Suministro del 01/12/2026 al 31/12/2026", "TOTAL 121,00 EUR"]
+    ruta = str(tmp_path / "suelta.pdf")
+    with fitz.open() as doc:
+        pagina = doc.new_page()
+        for i, linea in enumerate(lineas):
+            pagina.insert_text((72, 72 + 16 * i), linea, fontsize=11)
+        doc.save(ruta)
+    c = recoger.Candidato(ruta=ruta)
+    recoger._analizar_pdf(c, {"B12345674": "TALLERES PRUEBA SL"})
+    assert c.nif == "B12345674" and c.ejercicio
+    assert not c.listo
+    assert any("2026 y de 2027" in d for d in c.dudas)
