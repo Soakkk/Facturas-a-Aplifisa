@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from facturas_excel import (
     __version__, ajustes, archivo, copias, costes, errores, escaner, imagen_hoja,
     notas_version, pdf, pendientes, proveedores, revision_gemini, sesion, updater,
-    muestras_revision,
+    motivos, muestras_revision,
 )
 from facturas_excel.banda_avisos import AVISO, EXITO, INFO, BandaAvisos
 from facturas_excel.claves import guardar_api_key, leer_api_key
@@ -85,6 +85,7 @@ from facturas_excel.ventana_validacion import MENSAJES_DE_ESTADO
 # Datos de la cabecera de una factura (iguales en todas sus líneas).
 CAMPOS_CABECERA = ("num_factura", "fecha", "nombre", "nif", "concepto", "subclave")
 TODOS_LOS_MESES = "Todos los meses"
+TODOS_LOS_MOTIVOS = "Todos los motivos"
 # Las tres tarjetas (facturas, factura, totales), con el mismo aire y el
 # título a la misma altura en cualquier distribución.
 MARGENES_TARJETA = (12, 10, 12, 10)
@@ -442,6 +443,19 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
              "Solo correctas", "Fuera del trimestre"])
         self.combo_filtro_estado.setToolTip("Qué facturas se ven en la tabla.")
         self.combo_filtro_estado.currentIndexChanged.connect(self._aplicar_filtro)
+        # Por motivo: en un taco grande los avisos se repiten (cuarenta
+        # tiques sin el NIF del cliente, veinte comidas…). Se ven juntos y
+        # se confirman de una vez con Ctrl+A y «Marcar revisada».
+        self.combo_filtro_motivo = ComboSinRueda()
+        self.combo_filtro_motivo.addItem(TODOS_LOS_MOTIVOS, None)
+        self.combo_filtro_motivo.setMinimumWidth(150)
+        self.combo_filtro_motivo.setMaximumWidth(240)
+        self.combo_filtro_motivo.setToolTip(
+            "Ver juntas las facturas pendientes que tienen el mismo aviso, "
+            "con cuántas son. Para darlas por buenas de una vez: Ctrl+A y "
+            "«Marcar revisada» (o «Por el total»). Solo se marcan las que se "
+            "ven.")
+        self.combo_filtro_motivo.currentIndexChanged.connect(self._aplicar_filtro)
         # Por mes: para cuadrar mes a mes con el listado de Aplifisa (los
         # totales de «Lo que se ve» son los de ese mes).
         self.combo_filtro_mes = ComboSinRueda()
@@ -1012,8 +1026,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if self.factura_card.width() < necesario:
                 boton.setText("")
         filtros = (
-            self.lbl_mostrar, self.combo_filtro_estado, self.combo_filtro_mes,
-            self.caja_tipo, self.txt_buscar, self.combo_filtro_bloque,
+            self.lbl_mostrar, self.combo_filtro_estado,
+            self.combo_filtro_motivo, self.combo_filtro_mes, self.caja_tipo, self.txt_buscar, self.combo_filtro_bloque,
             self.combo_filtro_registro,
         )
         acciones = (
@@ -2556,6 +2570,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._hay_recargo = False
         self.fila_recargo.setVisible(False)
         self.combo_filtro_estado.setCurrentIndex(0)
+        self.combo_filtro_motivo.setCurrentIndex(0)
         self.combo_filtro_bloque.setCurrentIndex(0)
         self.combo_filtro_mes.setCurrentIndex(0)
         self.tabla_su_suma.limpiar()
@@ -3250,8 +3265,48 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.combo_filtro_mes.setCurrentIndex(indice)
         self.combo_filtro_mes.blockSignals(False)
 
+    def _motivos_fila(self, registro) -> tuple:
+        """Los motivos (títulos cortos) por los que una línea está pendiente:
+        lo ya revisado o corregido no cuenta."""
+        if registro.presentacion not in PENDIENTES:
+            return ()
+        return motivos.de_mensajes(registro.mensajes, MENSAJES_DE_ESTADO)
+
+    def _actualizar_combo_motivos(self, por_fila) -> None:
+        """Los motivos que hay ahora en el lote, con cuántas líneas cada uno.
+
+        El elegido se conserva aunque ya no quede ninguna («0 · …»): al
+        marcarlas revisadas se ve que se han acabado, sin que el filtro se
+        quite solo y vuelva a salir el lote entero."""
+        actual = self.combo_filtro_motivo.currentData()
+        cuentas = motivos.recuento(por_fila)
+        if actual and actual not in dict(cuentas):
+            cuentas.append((actual, 0))
+        opciones = [(f"{n} · {titulo}", titulo) for titulo, n in cuentas]
+        combo = self.combo_filtro_motivo
+        ya = [(combo.itemText(i), combo.itemData(i))
+              for i in range(1, combo.count())]
+        if ya == opciones:
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(TODOS_LOS_MOTIVOS, None)
+        for texto, dato in opciones:
+            combo.addItem(texto, dato)
+        combo.setCurrentIndex(max(0, combo.findData(actual)) if actual else 0)
+        combo.blockSignals(False)
+        # La lista, tan ancha como su motivo más largo (el desplegable
+        # cerrado no se ensancha: movería los demás filtros).
+        medida = combo.fontMetrics()
+        combo.view().setMinimumWidth(
+            max(medida.horizontalAdvance(texto) for texto, _ in
+                [(TODOS_LOS_MOTIVOS, None), *opciones]) + 36)
+
     def _aplicar_filtro(self) -> None:
         self._actualizar_combo_meses()
+        motivos_fila = [self._motivos_fila(registro) for registro in self.filas]
+        self._actualizar_combo_motivos(motivos_fila)
+        motivo = self.combo_filtro_motivo.currentData()
         mes = self.combo_filtro_mes.currentData()
         opcion = self.combo_filtro_estado.currentIndex()
         bloque = self.combo_filtro_bloque.currentText()
@@ -3277,6 +3332,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if tipo != "todos" and self._tipo_fila(fila) != tipo:
                 visible = False
             if visible and not en_el_mes(self.filas[fila].factura, mes):
+                visible = False
+            if visible and motivo and motivo not in motivos_fila[fila]:
                 visible = False
             if bloque != TODOS_LOS_BLOQUES and self.filas[fila]["bloque"] != bloque:
                 visible = False
@@ -3311,6 +3368,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _hay_filtro_activo(self) -> bool:
         return bool(
             self.combo_filtro_estado.currentIndex()
+            or self.combo_filtro_motivo.currentData() is not None
             or self.combo_filtro_mes.currentData() is not None
             or not self.botones_tipo["todos"].isChecked()
             or self.combo_filtro_bloque.currentText() != TODOS_LOS_BLOQUES
@@ -3363,17 +3421,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _limpiar_filtros(self):
         for control in (self.txt_buscar, self.combo_filtro_estado,
                         self.combo_filtro_bloque, self.combo_filtro_registro,
-                        self.combo_filtro_mes):
+                        self.combo_filtro_mes, self.combo_filtro_motivo):
             control.blockSignals(True)
         self.txt_buscar.clear()
         self.combo_filtro_estado.setCurrentIndex(0)
+        self.combo_filtro_motivo.setCurrentIndex(0)
         self.combo_filtro_mes.setCurrentIndex(0)
         self.combo_filtro_bloque.setCurrentIndex(0)
         self.combo_filtro_registro.setCurrentIndex(0)
         self.botones_tipo["todos"].setChecked(True)
         for control in (self.txt_buscar, self.combo_filtro_estado,
                         self.combo_filtro_bloque, self.combo_filtro_registro,
-                        self.combo_filtro_mes):
+                        self.combo_filtro_mes, self.combo_filtro_motivo):
             control.blockSignals(False)
         self._aplicar_filtro()
 

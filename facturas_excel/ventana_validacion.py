@@ -818,6 +818,7 @@ class ValidacionMixin:
         if mes is None:
             return "filtro activo"
         otros = (self.combo_filtro_estado.currentIndex()
+                 or self.combo_filtro_motivo.currentData() is not None
                  or not self.botones_tipo["todos"].isChecked()
                  or self.combo_filtro_bloque.currentText() != TODOS_LOS_BLOQUES
                  or self.txt_buscar.text().strip()

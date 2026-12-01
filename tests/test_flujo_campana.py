@@ -94,3 +94,67 @@ def test_sin_mas_facturas_del_proveedor_no_se_ofrece_nada():
     v.tabla.item(0, C_CUENTA).setText("628")
     v.tabla.item(0, C_GXX).setText("G16")
     assert v.banda.isHidden() or "Poner" != v.banda.btn_deshacer.text()
+
+
+# =====================================================================
+# 2. Filtro por motivo: los avisos iguales, juntos y con su recuento
+# =====================================================================
+def test_el_motivo_no_depende_de_los_importes_ni_de_los_nombres():
+    from facturas_excel import motivos
+    uno = motivos.titulos("El total no cuadra: factura pone 45,20, "
+                          "base+cuota+suplidos−retención = 42,59")
+    otro = motivos.titulos("El total no cuadra: factura pone 9,00, "
+                           "base+cuota+suplidos−retención = 8,00")
+    assert uno == otro == ("El total no cuadra",)
+    # Un aviso guardado puede traer varios seguidos.
+    assert motivos.titulos(
+        "Rol emisor/destinatario dudoso: revisa si es gasto o venta. "
+        "Cuenta 629 puesta por descarte: no se ha podido determinar el "
+        "concepto. Elija la cuenta correcta.") == (
+            "Gasto o ingreso dudoso", "Cuenta propuesta por el programa")
+    # Y uno que no está en la lista se junta por su principio, sin cifras.
+    assert (motivos.titulos("Aviso raro del proveedor «UNO SL»: 12,50 de más")
+            == motivos.titulos("Aviso raro del proveedor «DOS SA»: 3,10 de más"))
+
+
+def _con_motivos():
+    v = _ventana([
+        _factura("T-1", sin_nif_destinatario=True),
+        _factura("T-2", sin_nif_destinatario=True, total_impreso=500.0),
+        _factura("T-3", sin_nif_destinatario=True),
+        _factura("F-4", total_impreso=999.0),
+        _factura("F-5"),
+    ])
+    return v
+
+
+def _opciones_motivo(v):
+    combo = v.combo_filtro_motivo
+    return [combo.itemText(i) for i in range(combo.count())]
+
+
+def test_el_filtro_por_motivo_lista_los_avisos_con_su_recuento():
+    v = _con_motivos()
+    assert _opciones_motivo(v) == [
+        "Todos los motivos", "3 · Sin NIF del cliente (art. 97)",
+        "2 · El total no cuadra"]
+
+
+def test_el_filtro_por_motivo_deja_ver_y_confirmar_solo_esas():
+    v = _con_motivos()
+    v.combo_filtro_motivo.setCurrentIndex(1)
+    assert [v.tabla.isRowHidden(r) for r in range(5)] == [
+        False, False, False, True, True]
+    assert v._hay_filtro_activo()
+    v.tabla.selectAll()                       # Ctrl+A
+    v._marcar_revisada()
+    # Las tres del motivo quedan revisadas; la del total que no cuadra, no.
+    assert [f.factura.revision_confirmada for f in v.filas] == [
+        True, True, True, False, False]
+    # El filtro sigue puesto, con lo que queda: nada.
+    assert v.combo_filtro_motivo.currentData() == "Sin NIF del cliente (art. 97)"
+    assert v.combo_filtro_motivo.currentText().startswith("0 · ")
+    assert all(v.tabla.isRowHidden(r) for r in range(5))
+    v._limpiar_filtros()
+    assert not any(v.tabla.isRowHidden(r) for r in range(5))
+    assert _opciones_motivo(v) == ["Todos los motivos", "1 · El total no cuadra"]
