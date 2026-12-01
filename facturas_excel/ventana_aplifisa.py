@@ -462,6 +462,13 @@ class AplifisaMixin:
                 "Quite el bloque incorrecto o pulse «Vaciar todo» para empezar "
                 "con otro cliente.")
             return
+        if self._filas_de_otro_anio():
+            # El taco de diciembre con facturas de enero: en vez de «corrija
+            # los errores», se ofrece dejarlas fuera o cambiar el ejercicio.
+            # No se exporta en este mismo clic: antes se ve cómo queda el lote
+            # (y cuáles han salido de él).
+            self._decidir_otro_anio()
+            return
         por_tipo, excluidas, errores, pendientes_revision = \
             self._clasificar_exportacion()
 

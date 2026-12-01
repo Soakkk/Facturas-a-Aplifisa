@@ -324,6 +324,12 @@ class DialogoCuadre(QDialog):
             partes = [f"<b>{cuenta[e]}</b> {EN_FRASE[e][cuenta[e] > 1]}"
                       for e in ORDEN_ESTADO if cuenta[e]]
             cabecera = f"{periodo.capitalize()}: " + " · ".join(partes) + "."
+        sin_final = cuadre_anual.aviso_sin_final_de_anio(c)
+        if sin_final:
+            # Lo primero y bien claro: sin el 4T en Aplifisa no hay «todo
+            # bien», aunque lo del periodo del listado cuadre entero.
+            cabecera = (f"<b style='color:#B43737'>⚠ {html.escape(sin_final)}</b>"
+                        f"<br>{cabecera}")
         for aviso in c.avisos:
             cabecera += f"<br><span style='color:#B43737'>⚠ {html.escape(aviso)}</span>"
         if c.sin_fecha:
@@ -344,8 +350,9 @@ class DialogoCuadre(QDialog):
                          "(se han comprobado igual). Si pidió a Aplifisa esas fechas, "
                          "cambie el periodo: lo guardado de ellas no se está "
                          "reclamando.</span>")
-        despues = c.fuera_programa_despues
-        antes = c.fuera_programa - despues
+        antes = c.fuera_programa - c.fuera_programa_despues
+        # Las exportadas de después, del mismo año, ya se han dicho arriba.
+        despues = c.fuera_programa_despues - len(c.despues_exportadas)
         if despues:
             # Si Aplifisa no tiene nada del último trimestre pedido, el periodo
             # que sale del listado se queda corto: que se vea.

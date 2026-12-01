@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QVBoxLayout,
 )
 
-from . import pendientes
+from . import pendientes, tiempos
 
 
 class DialogoPendientes(QDialog):
@@ -49,6 +49,23 @@ class DialogoPendientes(QDialog):
         self.editor = QPlainTextEdit()
         self.editor.setPlainText(pendientes.leer_notas())
         raiz.addWidget(self.editor, 2)
+
+        # Diagnóstico de la lectura: cuánto tardó cada bloque y en qué (el
+        # programa o Gemini). Es lo primero que hace falta para saber por
+        # qué una lectura «tardó mucho».
+        lecturas = tiempos.ultimas(30)
+        etiqueta_tiempos = QLabel(
+            "Tiempos de las últimas lecturas  ·  " + tiempos.ruta())
+        etiqueta_tiempos.setObjectName("textoSuave")
+        etiqueta_tiempos.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        raiz.addWidget(etiqueta_tiempos)
+        self.visor_tiempos = QPlainTextEdit()
+        self.visor_tiempos.setReadOnly(True)
+        self.visor_tiempos.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.visor_tiempos.setMaximumHeight(96)
+        self.visor_tiempos.setPlainText(
+            lecturas or "(todavía no se ha leído ningún bloque con esta versión)")
+        raiz.addWidget(self.visor_tiempos)
 
         fila = QHBoxLayout()
         self.chk_no_mostrar = QCheckBox(f"No volver a mostrarlo en la v{version}")

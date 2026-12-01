@@ -13,8 +13,8 @@ import html
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QVBoxLayout,
-    QWidget,
+    QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QScrollArea,
+    QVBoxLayout, QWidget,
 )
 
 from .estilo import ACCENT, BORDER, DANGER, INK, MUTED, SUCCESS, WARNING
@@ -45,6 +45,8 @@ class PanelFicha(QScrollArea):
 
     # (fila, índice de la discrepancia, qué lectura se queda: 1 o 2)
     discrepancia_resuelta = Signal(int, int, int)
+    # (fila, fecha de operación escrita; "" para vaciarla)
+    fecha_operacion_cambiada = Signal(int, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,6 +76,10 @@ class PanelFicha(QScrollArea):
         """
         self.botones_discrepancia = []
         self._caja_decision = None
+        self.editor_fecha_operacion = None
+        self.btn_fecha_operacion = None
+        self.btn_vaciar_fecha_operacion = None
+        self.btn_proponer_fecha_operacion = None
         self._contenido = QWidget()
         self._contenido.setObjectName("panelFichaContenido")
         self._capa = QVBoxLayout(self._contenido)
@@ -122,6 +128,60 @@ class PanelFicha(QScrollArea):
         for _gravedad, texto in marcas:
             self._capa.addWidget(self._etiqueta(
                 texto, f"color: {color}; padding-left: 20px; font-size: 11px;"))
+
+    def _fecha_operacion(self, d: dict, marcas: list) -> None:
+        """La fecha de operación, que va al Excel y no tiene columna en la
+        tabla: aquí se ve, se corrige y se vacía."""
+        fila = d["fila"]
+        valor = d.get("fecha_operacion") or ""
+        self._dato("Fecha oper.", valor or "(no tiene)", marcas)
+        linea = QHBoxLayout()
+        linea.setContentsMargins(20, 0, 0, 0)
+        linea.setSpacing(4)
+        editor = QLineEdit(valor)
+        editor.setObjectName("fichaFechaOperacion")
+        editor.setPlaceholderText("dd/mm/aaaa")
+        editor.setMaximumWidth(96)
+        editor.setToolTip("La fecha de operación sale en el Excel (columna "
+                          "«Fecha Oper.»). Escríbala y pulse Intro, o vacíela "
+                          "si la factura no la trae.")
+
+        def cambiar():
+            self.fecha_operacion_cambiada.emit(fila, editor.text().strip())
+
+        editor.returnPressed.connect(cambiar)
+        linea.addWidget(editor)
+        estilo = (f"QPushButton {{ color: {ACCENT}; background: white; border: "
+                  f"1px solid {ACCENT}; border-radius: 3px; padding: 1px 6px; "
+                  f"font-size: 11px; }}")
+        cambiar_btn = QPushButton("Cambiar")
+        cambiar_btn.setStyleSheet(estilo)
+        cambiar_btn.clicked.connect(cambiar)
+        linea.addWidget(cambiar_btn)
+        vaciar = QPushButton("Vaciar")
+        vaciar.setStyleSheet(estilo)
+        vaciar.setEnabled(bool(valor))
+        vaciar.clicked.connect(
+            lambda _c=False: self.fecha_operacion_cambiada.emit(fila, ""))
+        linea.addWidget(vaciar)
+        propuesta = d.get("fecha_operacion_propuesta") or ""
+        if propuesta:
+            # El año de la de operación no casa con el de la factura (un año
+            # mal leído, o corregido a mano solo en «Fecha»): se propone.
+            proponer = QPushButton(f"Poner {propuesta}")
+            proponer.setStyleSheet(estilo)
+            proponer.setToolTip("La misma fecha de operación con el año que "
+                                "le toca según la fecha de la factura.")
+            proponer.clicked.connect(
+                lambda _c=False, p=propuesta:
+                self.fecha_operacion_cambiada.emit(fila, p))
+            linea.addWidget(proponer)
+            self.btn_proponer_fecha_operacion = proponer
+        linea.addStretch(1)
+        self._capa.addLayout(linea)
+        self.editor_fecha_operacion = editor
+        self.btn_fecha_operacion = cambiar_btn
+        self.btn_vaciar_fecha_operacion = vaciar
 
     def _resto_de_lineas(self, resto: list) -> None:
         """Las líneas que no se pintan, en una sola: cuántas, su base y sus
@@ -214,6 +274,8 @@ class PanelFicha(QScrollArea):
         self._dato("NIF", d["nif"], marcas.get("nif", []))
         self._dato("Nº factura", d["num"], marcas.get("num_factura", []))
         self._dato("Fecha", d["fecha"], marcas.get("fecha", []))
+        if "fecha_operacion" in d:
+            self._fecha_operacion(d, marcas.get("fecha_operacion", []))
 
         self._seccion("Importes")
         for linea in d["lineas"][:LINEAS_A_LA_VISTA]:

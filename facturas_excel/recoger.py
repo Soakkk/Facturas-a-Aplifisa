@@ -119,15 +119,41 @@ def _nifs_del_texto(texto: str) -> List[str]:
     return salida
 
 
-def _ejercicio_del_texto(texto: str) -> Optional[int]:
-    """El año que más se repite en las fechas del documento."""
+def _anos_del_texto(texto: str) -> Counter:
+    """Cuántas fechas del documento hay de cada año.
+
+    Solo fechas que existen y que no son posteriores a hoy: en enero, un
+    vencimiento del 28/02 (o un «válido hasta 31/12») no es la fecha de la
+    factura, y antes contaba por ser «de este año»."""
     hoy = date.today()
-    anos = []
+    anos = Counter()
     for d, m, a in _RE_FECHA.findall(texto):
         ano = int(a) + (2000 if len(a) == 2 else 0)
-        if 1 <= int(d) <= 31 and 1 <= int(m) <= 12 and 2000 <= ano <= hoy.year:
-            anos.append(ano)
-    return Counter(anos).most_common(1)[0][0] if anos else None
+        if ano < 2000:
+            continue
+        try:
+            dia = date(ano, int(m), int(d))
+        except ValueError:
+            continue
+        if dia <= hoy:
+            anos[ano] += 1
+    return anos
+
+
+def _ejercicio_del_texto(texto: str) -> Optional[int]:
+    """El año que más se repite en las fechas del documento."""
+    anos = _anos_del_texto(texto)
+    return anos.most_common(1)[0][0] if anos else None
+
+
+def _duda_de_dos_anos(texto: str) -> str:
+    """Si el documento trae fechas de más de un año (la factura de enero de
+    un suministro de diciembre), el ejercicio no se da por bueno solo."""
+    anos = sorted(_anos_del_texto(texto))
+    if len(anos) < 2:
+        return ""
+    return ("El documento trae fechas de " + " y de ".join(str(a) for a in anos[:3])
+            + ": compruebe el ejercicio")
 
 
 def _texto_pdf(ruta: str) -> tuple[str, int]:
@@ -191,6 +217,9 @@ def _analizar_pdf(c: Candidato, conocidos: Dict[str, str]) -> None:
     nifs = _nifs_del_texto(texto)
     identificar_por_datos(c, nifs, _ejercicio_del_texto(texto), conocidos,
                           "NIF en el texto del PDF")
+    duda = _duda_de_dos_anos(texto)
+    if duda and c.ejercicio:
+        c.dudas.append(duda)
 
 
 def _analizar_excel(c: Candidato, conocidos: Dict[str, str]) -> None:
@@ -314,11 +343,18 @@ def leer_con_gemini(candidatos: List[Candidato], base: str, api_key: str,
         receptor = clientes._normaliza(datos.get("receptor_nif"))
         from .validacion import fecha_de
         dia = fecha_de(datos.get("fecha")) if datos.get("fecha") else None
+        operacion = (fecha_de(datos.get("fecha_operacion"))
+                     if datos.get("fecha_operacion") else None)
+        if dia and dia > date.today():
+            dia = None                   # una fecha futura es una mala lectura
         c.sin_texto = False
         c.dudas = []
         identificar_por_datos(
             c, [n for n in (emisor, receptor) if n], dia.year if dia else None,
             conocidos, "Leído con Gemini (1ª página)", emisor=emisor)
+        if c.ejercicio and operacion and operacion.year != c.ejercicio:
+            c.dudas.append(f"La factura es de {c.ejercicio} y su fecha de "
+                           f"operación de {operacion.year}: compruebe el ejercicio")
         if not c.opciones:
             partes = [p for p in (datos.get("emisor_nombre"), datos.get("receptor_nombre")) if p]
             if partes:

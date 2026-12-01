@@ -18,8 +18,6 @@ from .rutas import dir_datos
 
 # Tarifas de pago por uso, en DOLARES por millon de tokens (entrada, salida).
 # Revisado el 2026-09-02 en https://ai.google.dev/gemini-api/docs/pricing
-# OJO: 3.6/3.7 Flash estan en precio de lanzamiento hasta el 31/12/2026; a
-# partir del 1/1/2027 pasan a 1,50 / 7,50 (el doble). Repasar la tabla entonces.
 PRECIOS: Dict[str, Tuple[float, float]] = {
     "gemini-3.7-flash": (0.75, 3.75),
     "gemini-3.6-flash": (0.75, 3.75),
@@ -31,12 +29,22 @@ PRECIOS: Dict[str, Tuple[float, float]] = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.0-flash": (0.10, 0.40),
 }
+# Cambios de tarifa con fecha: {modelo: [(desde, (entrada, salida)), ...]}.
+# 3.6/3.7 Flash estan en precio de lanzamiento hasta el 31/12/2026; desde el
+# 1/1/2027 pasan a 1,50 / 7,50 (el doble), segun la misma pagina de Google en
+# esa revision. Va con su fecha para que la campaña de enero no cuente el
+# gasto a mitad de precio sin que nadie toque el programa.
+PRECIOS_DESDE: Dict[str, list] = {
+    "gemini-3.7-flash": [(date(2027, 1, 1), (1.50, 7.50))],
+    "gemini-3.6-flash": [(date(2027, 1, 1), (1.50, 7.50))],
+}
 # gemini-3.8-flash no esta en la tabla a proposito: no se inventa su tarifa.
 # Mientras no se escriba en Configuracion -> Modelos de lectura se estima con
 # PRECIO_DESCONOCIDO y la barra lo indica con «(tarifa estimada)».
-# Modelo que no esta en la tabla: se cobra como el Flash mas caro. Mejor
-# pasarse en la cuenta que quedarse corto y pillarse los dedos con el tope.
-PRECIO_DESCONOCIDO = (0.75, 3.75)
+# Modelo que no esta en la tabla: se cobra como el Flash mas caro, a su
+# tarifa de 2027. Mejor pasarse en la cuenta y que el aviso del tope salte
+# pronto que quedarse corto y pillarse los dedos.
+PRECIO_DESCONOCIDO = (1.50, 7.50)
 
 EUROS_POR_DOLAR = 0.92     # aproximado; se puede afinar en ajustes.json
 TOPE_POR_DEFECTO = 5.0     # euros al mes (el limite que tiene puesto en Google)
@@ -52,14 +60,27 @@ def _normaliza(modelo: str) -> str:
     return str(modelo or "").lower().replace("models/", "").strip()
 
 
-def precio_de(modelo: str) -> Tuple[Tuple[float, float], bool]:
+def tabla_de_precios(dia: Optional[date] = None) -> Dict[str, Tuple[float, float]]:
+    """La tabla del programa tal como vale ese día (hoy, si no se dice)."""
+    dia = dia or date.today()
+    tabla = dict(PRECIOS)
+    for modelo, cambios in PRECIOS_DESDE.items():
+        for desde, precio in sorted(cambios):
+            if dia >= desde:
+                tabla[modelo] = precio
+    return tabla
+
+
+def precio_de(modelo: str,
+              dia: Optional[date] = None) -> Tuple[Tuple[float, float], bool]:
     """(precio entrada, precio salida) y si es una tarifa conocida.
 
     Los nombres reales llevan cola ('gemini-3.7-flash-preview-11-2026'), asi
-    que vale la clave mas larga que encaje por delante.
+    que vale la clave mas larga que encaje por delante. `dia`: la fecha de la
+    lectura (hay tarifas que cambian con el año).
     """
     nombre = _normaliza(modelo)
-    tabla = dict(PRECIOS)
+    tabla = tabla_de_precios(dia)
     # Tarifas escritas por el usuario (Configuracion -> Modelos de lectura):
     # mandan sobre la tabla, para no tener que esperar a una actualizacion
     # cuando Google publica o cambia un precio.
@@ -84,9 +105,10 @@ def euros_por_dolar() -> float:
         return EUROS_POR_DOLAR
 
 
-def coste(modelo: str, tokens_entrada: int, tokens_salida: int) -> float:
-    """Lo que cuesta en euros esa llamada."""
-    (p_in, p_out), _ = precio_de(modelo)
+def coste(modelo: str, tokens_entrada: int, tokens_salida: int,
+          dia: Optional[date] = None) -> float:
+    """Lo que cuesta en euros esa llamada (a la tarifa de ese día)."""
+    (p_in, p_out), _ = precio_de(modelo, dia)
     dolares = (tokens_entrada or 0) / 1e6 * p_in + (tokens_salida or 0) / 1e6 * p_out
     return round(dolares * euros_por_dolar(), 6)
 
@@ -112,7 +134,7 @@ def mes(dia: Optional[date] = None) -> str:
 def registrar(modelo: str, tokens_entrada: int, tokens_salida: int,
               facturas: int = 1, dia: Optional[date] = None) -> float:
     """Anota el gasto del mes y devuelve lo que ha costado esa llamada."""
-    importe = coste(modelo, tokens_entrada, tokens_salida)
+    importe = coste(modelo, tokens_entrada, tokens_salida, dia)
     def sumar(ficha):
         ficha = dict(ficha or {"facturas": 0, "tokens_entrada": 0,
                                "tokens_salida": 0, "coste": 0.0})

@@ -244,6 +244,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if self._comprobar_updates:
             QTimer.singleShot(
                 1500, lambda: self._comprobar_actualizaciones(silencioso=True))
+            # ¿Siguen en Google los modelos de lectura? (una vez al día)
+            QTimer.singleShot(3000, self._comprobar_modelos_al_arrancar)
 
     def _crear_interfaz(self):
         self._timer_divisores = QTimer(self)
@@ -383,6 +385,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_ver_incidencias = QPushButton("Ver incidencias")
         self.btn_ver_incidencias.clicked.connect(lambda: self._siguiente_incidencia())
         fila_alerta.addWidget(self.btn_ver_incidencias)
+        # Solo con facturas de otro año: dejarlas fuera o cambiar el ejercicio.
+        self.btn_otro_anio = QPushButton("Facturas de otro año…")
+        self.btn_otro_anio.clicked.connect(lambda: self._decidir_otro_anio())
+        self.btn_otro_anio.setVisible(False)
+        fila_alerta.addWidget(self.btn_otro_anio)
         lal.addLayout(fila_alerta)
         lal.addWidget(self.lbl_alerta_texto)
 
@@ -720,6 +727,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.ficha = PanelFicha()
         self.ficha.setMinimumWidth(220)
         self.ficha.discrepancia_resuelta.connect(self._resolver_discrepancia)
+        self.ficha.fecha_operacion_cambiada.connect(self._poner_fecha_operacion)
         lf.addWidget(self.ficha, 1)
         self.split_factura.addWidget(lectura)
         self.split_factura.setStretchFactor(0, 1)
@@ -1953,6 +1961,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "hay_recargo": getattr(self, "_hay_recargo", False),
             "regimen_recargo": self.combo_recargo.currentData(),
             "periodo_modo": getattr(self, "_periodo_manual_valor", "auto"),
+            "ejercicio_elegido": getattr(self, "_ejercicio_elegido", None),
             "localizaciones": {clave: localizar.a_guardar(cajas) for clave, cajas
                                in self._localizaciones.items()},
             "su_suma": self.tabla_su_suma.valores(),
@@ -2011,6 +2020,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             quitar_prefijo_es_del_lote(guardadas)
             self._cliente_nombre = datos.get("cliente_nombre", "")
             self._periodo_manual_valor = datos.get("periodo_modo", "auto")
+            self._ejercicio_elegido = datos.get("ejercicio_elegido")
             self._localizaciones = {
                 clave: localizar.de_guardado(cajas)
                 for clave, cajas in (datos.get("localizaciones") or {}).items()}
@@ -2431,7 +2441,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _actualizar_selector_periodo(self) -> None:
         """Propone trimestre/anual y conserva cualquier elección manual."""
         facturas = [self._leer_fila(r) for r in range(self.tabla.rowCount())]
-        automatico = detectar_periodo(facturas)
+        automatico = detectar_periodo(self._del_ejercicio_del_lote(facturas))
         ejercicio = automatico.ejercicio
         actual = getattr(self, "_periodo_manual_valor", "auto")
         self.combo_periodo.blockSignals(True)

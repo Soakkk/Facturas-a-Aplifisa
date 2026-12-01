@@ -922,20 +922,61 @@ def test_dos_tiques_sin_nif_del_lote_no_se_suman():
         [("BAR ESQUINA", 10.0), ("FERRETERIA CENTRAL", 10.0)]
 
 
-def test_lo_guardado_de_despues_del_periodo_se_dice_en_naranja(tmp_path):
-    """Si Aplifisa no tiene nada del último trimestre pedido, el periodo que
-    sale del listado se queda corto: lo guardado de después se dice."""
+def test_lo_del_lote_de_despues_del_periodo_se_dice_en_naranja(tmp_path):
+    """Lo que aún no ha salido hacia Aplifisa (el lote abierto) y es de
+    después del periodo no impide el «todo bien»: se dice en naranja."""
     from facturas_excel.dialogo_cuadre import DialogoCuadre
-    _guardar(tmp_path, [_f("A-1", "15/02/2026", "PROVEEDOR UNO SL", 100.0, 21.0),
-                        _f("A-9", "20/07/2026", "PROVEEDOR UNO SL", 50.0, 10.5)])
+    _guardar(tmp_path, [_f("A-1", "15/02/2026", "PROVEEDOR UNO SL", 100.0, 21.0)])
     listado = _listado_pdf(tmp_path / "compras.pdf", [
         ("1", "15/02/2026", "PROVEEDOR UNO SL", "100,00", "21,00", "121,00")])
-    dialogo = DialogoCuadre(cliente=CLIENTE)
+    nueva = _f("A-9", "20/07/2026", "PROVEEDOR UNO SL", 50.0, 10.5,
+               origen_imagen=_pdf(tmp_path, "taco_julio"))
+    dialogo = DialogoCuadre(cliente=CLIENTE, lote=[(nueva, "gasto", 0)])
     dialogo.cargar_listado(listado)
     dialogo.cuadrar()
     assert dialogo.cuadre.fuera_programa_despues == 1
+    assert not dialogo.cuadre.despues_exportadas and dialogo.cuadre.todo_bien
     texto = dialogo.resumen.text()
     assert "#86500A'>1 guardada(s) en el programa son de después del periodo" in texto
+    dialogo.close()
+
+
+def test_sin_el_4t_en_aplifisa_no_hay_todo_bien(tmp_path):
+    """Cierre del año: el listado acaba en septiembre porque el 4T no se ha
+    importado. El periodo sale del listado, lo de octubre a diciembre queda
+    «fuera» y antes salía «✓ Todo bien»."""
+    from facturas_excel.dialogo_cuadre import DialogoCuadre
+    _guardar(tmp_path, [_f("A-1", "15/02/2026", "PROVEEDOR UNO SL", 100.0, 21.0),
+                        _f("A-2", "20/09/2026", "PROVEEDOR UNO SL", 40.0, 8.4),
+                        _f("A-7", "05/10/2026", "PROVEEDOR UNO SL", 50.0, 10.5),
+                        _f("A-8", "12/11/2026", "PROVEEDOR DOS SL", 30.0, 6.3),
+                        _f("A-9", "28/12/2026", "PROVEEDOR DOS SL", 20.0, 4.2),
+                        # La de enero es de otro año: no se reclama aquí.
+                        _f("B-1", "04/01/2027", "PROVEEDOR DOS SL", 10.0, 2.1)])
+    listado = _listado_pdf(tmp_path / "compras.pdf", [
+        ("1", "15/02/2026", "PROVEEDOR UNO SL", "100,00", "21,00", "121,00"),
+        ("2", "20/09/2026", "PROVEEDOR UNO SL", "40,00", "8,40", "48,40")])
+    dialogo = DialogoCuadre(cliente=CLIENTE)
+    dialogo.cargar_listado(listado)
+    dialogo.cuadrar()
+    c = dialogo.cuadre
+    assert all(l.estado == BIEN for l in c.lineas) and len(c.lineas) == 2
+    assert [p.num_factura for p in c.despues_exportadas] == ["A-7", "A-8", "A-9"]
+    assert not c.todo_bien
+    texto = dialogo.resumen.text()
+    assert "Todo bien" not in texto and "Todo cuadra" not in texto
+    aviso = ("3 facturas exportadas de octubre a diciembre de 2026 no están en "
+             "el listado de Aplifisa: ¿falta importar el 4T o el listado no es "
+             "del año entero?")
+    assert cuadre_anual.aviso_sin_final_de_anio(c) == aviso
+    assert texto.startswith("<b style='color:#B43737'>⚠ " + aviso)   # arriba
+    assert "guardada(s) en el programa son de después" not in texto  # sin repetir
+    # Con el periodo alargado al año entero se reclaman una a una.
+    from PySide6.QtCore import QDate
+    dialogo.hasta["gasto"].setDate(QDate(2026, 12, 31))
+    dialogo.cuadrar()
+    assert not dialogo.cuadre.despues_exportadas
+    assert len(_por_estado(dialogo.cuadre)[FALTA_APLIFISA]) == 3
     dialogo.close()
 
 
