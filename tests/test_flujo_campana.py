@@ -584,3 +584,64 @@ def test_la_campana_se_abre_desde_el_menu_y_rehace_el_lote_si_cambia_su_cliente(
     assert not v._por_el_total()
     accion.trigger()
     assert v._por_el_total()
+
+
+# =====================================================================
+# 7. Menús ordenados y «Ingresos» en vez de «Ventas»
+# =====================================================================
+def _menus(v):
+    return {m.text(): [a.text().split("\t")[0] for a in m.menu().actions()
+                       if not a.isSeparator()]
+            for m in v.menuBar().actions()}
+
+
+def test_los_menus_van_por_orden_de_trabajo():
+    v = VentanaPrincipal(comprobar_updates=False, restaurar_sesion=False)
+    menus = _menus(v)
+    assert list(menus) == ["Lote", "Documentos", "Cliente", "Comprobar", "Ver",
+                           "Configuración", "Ayuda"]
+    # Exportar y vaciar están también en un menú, con su atajo a la vista.
+    assert menus["Lote"] == ["Abrir PDF o imágenes…", "Escanear facturas",
+                             "Exportar a Aplifisa", "Siguiente cliente",
+                             "Vaciar todo…"]
+    atajos = {a.text().split("\t")[0]: a.text().split("\t")[-1]
+              for a in v.menuBar().actions()[0].menu().actions()
+              if "\t" in a.text()}
+    assert atajos["Exportar a Aplifisa"] == "Ctrl+G"
+    assert atajos["Vaciar todo…"] == "Ctrl+Shift+Supr"
+    # Lo del cliente, junto al cliente; Configuración, para lo general.
+    assert menus["Cliente"][:3] == [
+        "Cambiar el cliente del lote…", "Régimen de IVA de este cliente…",
+        "Régimen de IRPF de este cliente…"]
+    assert not any("cliente" in t.lower() for t in menus["Configuración"])
+    # Lo que era de desarrollo no está a la vista del asesor.
+    assert not any("Gemini" in t and "revisión" in t.lower()
+                   for textos in menus.values() for t in textos)
+    # Y los grupos, separados.
+    for nombre in ("Lote", "Documentos", "Cliente", "Configuración", "Ayuda"):
+        menu = next(m.menu() for m in v.menuBar().actions() if m.text() == nombre)
+        assert any(a.isSeparator() for a in menu.actions()), nombre
+
+
+def test_exportar_y_vaciar_funcionan_desde_el_menu(monkeypatch):
+    v = _ventana([_factura("F-1")])
+    lote = v.menuBar().actions()[0].menu()
+    acciones = {a.text().split("\t")[0]: a for a in lote.actions()}
+    # Exportar, como su botón: apagado si no se puede.
+    v.btn_gastos.setEnabled(False)
+    lote.aboutToShow.emit()
+    assert not acciones["Exportar a Aplifisa"].isEnabled()
+    v.btn_gastos.setEnabled(True)
+    lote.aboutToShow.emit()
+    assert acciones["Exportar a Aplifisa"].isEnabled()
+    llamadas = []
+    monkeypatch.setattr(modulo_app.QMessageBox, "question",
+                        lambda *a: llamadas.append(a[1]) or QMessageBox.Yes)
+    acciones["Vaciar todo…"].trigger()
+    assert llamadas == ["Vaciar todo"] and not v.filas
+
+
+def test_la_barra_de_estado_dice_ingresos_y_no_ventas():
+    v = _ventana([_factura("F-1")])
+    assert "Ingresos: 0" in v.lbl_estado.text()
+    assert "Ventas" not in v.lbl_estado.text()

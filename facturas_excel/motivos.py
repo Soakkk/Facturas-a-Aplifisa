@@ -35,7 +35,7 @@ _TITULOS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("hoja no leída",), "Hoja no leída"),
     (("ingreso leído al revés",), "Ingreso leído al revés"),
     (("dijo que este taco era de", "es la única factura de su bloque",
-      "rol emisor/destinatario dudoso", "confirma si es venta o gasto"),
+      "rol emisor/destinatario dudoso", "confirma si es venta o gasto", "confirma si es ingreso o gasto"),
      "Gasto o ingreso dudoso"),
     (("transportista",), "IRPF de transportista"),
     (("el total no cuadra",), "El total no cuadra"),

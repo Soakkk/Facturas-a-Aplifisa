@@ -711,7 +711,7 @@ class ValidacionMixin:
         revisar, errores = vistas.count(POR_REVISAR), vistas.count(CON_ERROR)
         self.lbl_estado.setText(
             "Lote vacío. Cargue o escanee facturas para empezar." if not vistas else
-            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ventas: {len(vistas) - n_g}  ·  "
+            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ingresos: {len(vistas) - n_g}  ·  "
             f"Correctas: {len(vistas) - revisar - errores} · Revisar: {revisar} · "
             f"Errores: {errores}")
         self._pintar_resumen()

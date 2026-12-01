@@ -1551,7 +1551,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
 
     def _crear_atajos(self):
         """Lo que se usa cada dia, a un tecleo. No se tocan Supr ni Ctrl+Z:
-        son de editar celdas."""
+        son de editar celdas (vaciar el lote va con Ctrl+Mayús+Supr, y
+        pregunta antes)."""
         for teclas, accion in (
             ("Ctrl+E", self._escanear),
             ("Ctrl+O", self._cargar),
@@ -1559,28 +1560,61 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             ("Ctrl+L", self._ver_escaneos),
             ("Ctrl+R", lambda: self._contrastar_registro()),
             ("F8", self._ver_campana),
+            ("Ctrl+Shift+N", self._siguiente_cliente),
+            ("Ctrl+Shift+Del", lambda: self._vaciar_todo()),
         ):
             QShortcut(QKeySequence(teclas), self, activated=accion)
 
     # ---------- menu / actualizaciones ----------
     def _crear_menu(self):
-        escaneos = self.menuBar().addMenu("Escaneos")
-        escaneos.addAction("Escanear facturas	Ctrl+E", self._escanear)
-        escaneos.addAction("Ver los escaneos guardados…	Ctrl+L",
-                           self._ver_escaneos)
-        escaneos.addAction("Abrir la carpeta de escaneos",
-                           lambda: archivo.abrir(archivo.carpeta_escaneos()))
-        escaneos.addSeparator()
-        escaneos.addAction("Recoger facturas sueltas del Escritorio y Descargas…",
-                           self._recoger_sueltos)
-        escaneos.addAction("Deshacer la última recogida", self._deshacer_recogida)
-        escaneos.addAction("Expedientes por cliente y ejercicio…",
-                           self._ver_expedientes)
-        escaneos.addAction("Registro de facturas…", self._ver_registro_facturas)
+        # Por orden de trabajo: el lote que hay en pantalla, los documentos
+        # guardados, el cliente, comprobar con Aplifisa y, al final, lo que
+        # se toca de tarde en tarde (ver, configuración, ayuda). Cada orden
+        # con su atajo a la vista (los pone _crear_atajos).
+        lote = self.menuBar().addMenu("Lote")
+        lote.addAction("Abrir PDF o imágenes…\tCtrl+O", self._cargar)
+        lote.addAction("Escanear facturas\tCtrl+E", self._escanear)
+        lote.addSeparator()
+        self.accion_exportar = lote.addAction(
+            "Exportar a Aplifisa\tCtrl+G", self._exportar_todo)
+        lote.addSeparator()
+        lote.addAction("Siguiente cliente\tCtrl+Shift+N", self._siguiente_cliente)
+        lote.addAction("Vaciar todo…\tCtrl+Shift+Supr",
+                       lambda: self._vaciar_todo())
+        # Como su botón de la cinta: apagado sin nada que exportar o con
+        # bloques por leer.
+        lote.aboutToShow.connect(lambda: self.accion_exportar.setEnabled(
+            self.btn_gastos.isEnabled()))
 
-        escaneos.addSeparator()
-        escaneos.addAction("Campaña: qué está exportado de cada cliente…\tF8",
-                           self._ver_campana)
+        documentos = self.menuBar().addMenu("Documentos")
+        documentos.addAction("Ver los escaneos guardados…\tCtrl+L",
+                             self._ver_escaneos)
+        documentos.addAction("Abrir la carpeta de escaneos",
+                             lambda: archivo.abrir(archivo.carpeta_escaneos()))
+        documentos.addSeparator()
+        documentos.addAction(
+            "Recoger facturas sueltas del Escritorio y Descargas…",
+            self._recoger_sueltos)
+        documentos.addAction("Deshacer la última recogida", self._deshacer_recogida)
+        documentos.addSeparator()
+        documentos.addAction("Expedientes por cliente y ejercicio…",
+                             self._ver_expedientes)
+        documentos.addAction("Registro de facturas…", self._ver_registro_facturas)
+
+        # Lo del cliente, junto: quién es y cómo tributa (antes los
+        # regímenes estaban en Configuración, entre la API key y las copias).
+        cliente = self.menuBar().addMenu("Cliente")
+        self.accion_cambiar_cliente = cliente.addAction(
+            "Cambiar el cliente del lote…", lambda: self._cambiar_cliente())
+        cliente.addAction("Régimen de IVA de este cliente…",
+                          self._elegir_regimen_recargo)
+        cliente.addAction("Régimen de IRPF de este cliente…",
+                          self._elegir_regimen_irpf)
+        cliente.addSeparator()
+        cliente.addAction("Campaña: qué está exportado de cada cliente…\tF8",
+                          self._ver_campana)
+        cliente.aboutToShow.connect(lambda: self.accion_cambiar_cliente.setEnabled(
+            self.btn_cliente.isEnabled()))
 
         comprobar = self.menuBar().addMenu("Comprobar")
         self.btn_registro = comprobar.addAction(
@@ -1593,6 +1627,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Cuadre con Aplifisa: lo guardado en PDF…",
             lambda: self._cuadre_anual())
         self.accion_cuadre_anual.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        comprobar.addSeparator()
         # Ya no hay «Apartar para gestión manual»: lo dudoso queda en ámbar y
         # se exporta tras «Marcar revisada» (las apartadas no se registraban).
         self.accion_olvidar_exportacion = comprobar.addAction(
@@ -1644,33 +1679,36 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Volver al reparto de esta distribución", self._restablecer_pantalla)
         self.accion_restablecer.setStatusTip(
             "Los divisores y las columnas, como venían en la distribución elegida.")
-        config =self.menuBar().addMenu("Configuración")
+        # Lo general del programa (lo de cada cliente está en «Cliente»):
+        # la lectura con Gemini, Aplifisa y las carpetas.
+        config = self.menuBar().addMenu("Configuración")
         config.addAction("API key de Gemini…", self._configurar_key)
         config.addAction("Tope de gasto al mes…", self._configurar_tope)
-        config.addAction("Carpeta de documentación digitalizada…",
-                         self._configurar_carpeta_escaneos)
         config.addAction("Modelos de lectura y doble lectura…",
                          self._configurar_modelos)
         config.addAction("Calidad de lectura y coste…", self._configurar_calidad)
+        config.addSeparator()
         config.addAction("Textos de conceptos para Aplifisa…", self._configurar_textos)
-        config.addAction("Régimen de IVA de este cliente…",
-                         self._elegir_regimen_recargo)
-        config.addAction("Régimen de IRPF de este cliente…",
-                         self._elegir_regimen_irpf)
+        config.addSeparator()
+        config.addAction("Carpeta de documentación digitalizada…",
+                         self._configurar_carpeta_escaneos)
         config.addAction("Copias de seguridad…", self._copias_de_seguridad)
 
+        # «Pedir revisión del modelo Gemini» ya no está: preparaba una orden
+        # para pegar en una herramienta de desarrollo (Codex), no era para el
+        # asesor. Sigue en el código (btn_revisar_gemini) para quien lo lleva.
         menu = self.menuBar().addMenu("Ayuda")
-        menu.addAction("Buscar actualizaciones",
-                       lambda: self._comprobar_actualizaciones(silencioso=False))
-        menu.addAction("Pedir revisión del modelo Gemini",
-                       self._preparar_revision_gemini)
         menu.addAction("Novedades de esta versión…",
                        lambda: self._mostrar_notas_version(forzar=True))
         menu.addAction("Diagnóstico y sugerencias…",
                        lambda: self._mostrar_pendientes(al_arrancar=False))
+        menu.addSeparator()
         menu.addAction("Examen de precisión de la lectura…", self._examen_precision)
         menu.addAction("Abrir carpeta de ejemplos para revisión", self._abrir_muestras)
         menu.addAction("Preparar ZIP de ejemplos para revisión…", self._exportar_muestras)
+        menu.addSeparator()
+        menu.addAction("Buscar actualizaciones",
+                       lambda: self._comprobar_actualizaciones(silencioso=False))
         menu.addAction("Acerca de", self._acerca_de)
 
         crear_cinta(self)
@@ -1757,7 +1795,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self, "Acerca de",
             f"<b>Facturas a Aplifisa</b> v{__version__}<br><br>"
             "Lee facturas escaneadas con IA (Gemini), detecta al cliente, "
-            "clasifica gastos y ventas y genera el Excel que importa Aplifisa.<br><br>"
+            "clasifica gastos e ingresos y genera el Excel que importa Aplifisa.<br><br>"
             "Actualizaciones: github.com/Soakkk/Facturas-a-Aplifisa/releases")
 
     def _comprobar_actualizaciones(self, silencioso: bool):
@@ -2906,7 +2944,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.combo_recargo.blockSignals(False)
 
     def _elegir_regimen_recargo(self) -> None:
-        """Configuración → Régimen de IVA del cliente: decirlo sin esperar a
+        """Cliente → Régimen de IVA de este cliente: decirlo sin esperar a
         que llegue una factura con recargo impreso."""
         nif = getattr(self, "_cliente_nif", "")
         nombre = getattr(self, "_cliente_nombre", "")
@@ -2929,7 +2967,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._revalidar_todo()
 
     def _elegir_regimen_irpf(self) -> None:
-        """Configuración → Régimen de IRPF del cliente: si está en estimación
+        """Cliente → Régimen de IRPF de este cliente: si está en estimación
         directa (sus apuntes van a Aplifisa como «IRPF/IVA») o no. Es lo
         mismo que se pregunta al exportar la primera vez; vale para las
         próximas exportaciones (lo ya exportado no cambia)."""
@@ -3559,8 +3597,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 if not any(f is x for x in fuentes):
                     fuentes.append(f)
         if not fuentes:
-            self._avisar("Solo los gastos se registran por el total: una "
-                         "venta lleva siempre su IVA.", AVISO)
+            self._avisar("Solo los gastos se registran por el total: un "
+                         "ingreso lleva siempre su IVA.", AVISO)
             return
         poner = not all(getattr(f, "no_deducible", False) for f in fuentes)
 
