@@ -29,7 +29,7 @@ _app = QApplication.instance() or QApplication([])
 
 ANCHOS = (1280, 1366, 1419, 1920, 2560)
 DISTRIBUCIONES = ("columnas", "sobre_hoja", "tabla_arriba", "cuadre",
-                  "una_a_una")
+                  "una_a_una", "panel_lote")
 # Cuánto más ocupa la «letra ancha» (la de Windows ronda un 10-15 % más).
 LETRA_ANCHA = 14 / estilo.LETRA_PX
 
@@ -111,9 +111,16 @@ def test_filtros_y_acciones_dentro_del_panel_sin_cortar_ni_montarse(
     _procesar()
     panel = v.caja_herramientas.rect()
     controles = _controles_de_las_filas(v)
-    assert v.btn_limpiar_filtros.isVisible()
-    # Todos menos, si acaso, el embudo (un rótulo que se quita si no cabe).
-    assert len(controles) in (13, 14) and v.combo_filtro_bloque in controles
+    if distribucion == "panel_lote":
+        # Los filtros se eligen en el panel: aquí, el buscador y las acciones.
+        assert controles == [v.txt_buscar, v.btn_siguiente, v.btn_revisada,
+                             v.btn_unir_hojas, v.btn_por_el_total,
+                             v.btn_quitar_bloque, v.btn_eliminar]
+        assert v.panel_lote.btn_limpiar.isVisible()
+    else:
+        assert v.btn_limpiar_filtros.isVisible()
+        # Todos menos, si acaso, el embudo (un rótulo que se quita si no cabe).
+        assert len(controles) in (13, 14) and v.combo_filtro_bloque in controles
     for control in controles:
         sitio = _en_la_caja(v, control)
         nombre = control.objectName() or type(control).__name__
@@ -140,8 +147,8 @@ def test_filtros_y_acciones_dentro_del_panel_sin_cortar_ni_montarse(
 @pytest.mark.parametrize("distribucion", DISTRIBUCIONES)
 def test_las_piezas_caben_en_la_ventana(tema, ancho, distribucion):
     """Ningún panel pide más ancho del que hay (si no, Qt los monta o los
-    saca de la ventana). La 5 es para pantallas anchas."""
-    if distribucion == "una_a_una" and ancho < 1600:
+    saca de la ventana). La 5 y la 6 son para pantallas anchas."""
+    if distribucion in ("una_a_una", "panel_lote") and ancho < 1600:
         pytest.skip("distribución para pantallas anchas")
     v = _ventana(ancho, distribucion=distribucion)
     if v.width() < ancho:

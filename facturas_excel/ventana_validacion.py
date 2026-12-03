@@ -1047,6 +1047,8 @@ class ValidacionMixin:
         self.barra_progreso.setRange(0, max(total, 1))
         self.barra_progreso.setValue(total - faltan)
         self.lbl_progreso_detalle.setText(" &nbsp;·&nbsp; ".join(partes))
+        if hasattr(self, "panel_lote"):
+            self._pintar_panel_lote()
 
     def _pintar_resumen(self):
         """Totales del taco, del periodo y de la búsqueda actualmente visible."""

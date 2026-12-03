@@ -1,4 +1,5 @@
-"""Ver → Distribución de la pantalla: los cinco prototipos del lienzo.
+"""Ver → Distribución de la pantalla: los cinco prototipos del lienzo (la
+sexta, «Panel del lote», tiene además sus pruebas en test_panel_lote.py).
 
 El usuario quería elegirlos en el propio programa para quedarse con el que
 mejor le vaya. Todas usan las mismas piezas (facturas, factura y totales);
@@ -96,12 +97,12 @@ def _ventana(ancho=1600, alto=950):
     return v
 
 
-def test_el_menu_ofrece_las_cinco_y_marca_la_elegida(guardado):
+def test_el_menu_ofrece_las_seis_y_marca_la_elegida(guardado):
     v = _ventana()
     # Cada una, con su número del lienzo y para qué va mejor.
     assert [a.text().split(" — ")[0] for a in v.acciones_distribucion.values()] == [
         "1 · Tres columnas", "2 · Lectura sobre la hoja", "3 · Tabla arriba",
-        "4 · Cuadre con su suma", "5 · Una a una"]
+        "4 · Cuadre con su suma", "5 · Una a una", "6 · Panel del lote"]
     assert all(" — " in a.text() and a.toolTip()
                for a in v.acciones_distribucion.values())
     # Por defecto, la de la 1.20 (la que eligió el usuario).
@@ -128,7 +129,15 @@ def test_cada_pieza_va_en_su_sitio_y_se_ve(guardado, clave):
     _procesar()
     d = v._distribucion
     principal = v.split_principal
-    if d.colocacion == distribucion.TABLA_ARRIBA:
+    if d.colocacion == distribucion.PANEL_LOTE:
+        assert [principal.widget(i) for i in range(principal.count())] == [
+            v.split_revision]
+        assert [v.split_revision.widget(i) for i in range(3)] == [
+            v.panel_lote, v.split_centro, v.factura_card]
+        assert [v.split_centro.widget(i) for i in range(2)] == [
+            v.tabla_card, v.totales_card]
+        assert v.panel_lote.isVisible() and v.panel_lote.arbol.isVisible()
+    elif d.colocacion == distribucion.TABLA_ARRIBA:
         assert [principal.widget(i) for i in range(principal.count())] == [
             v.tabla_card, v.split_inferior]
         assert [v.split_inferior.widget(i) for i in range(2)] == [
@@ -154,6 +163,9 @@ def test_cada_pieza_va_en_su_sitio_y_se_ve(guardado, clave):
     assert v.split_factura.orientation() == (
         Qt.Vertical if d.factura_vertical else Qt.Horizontal)
     assert v.tabla_su_suma.vertical == d.totales_en_columna
+    # El panel del lote, solo en la suya.
+    assert v.panel_lote.isVisible() == d.panel_lote
+    assert (v.split_centro.parent() is not None) == d.panel_lote
     v.close()
 
 
@@ -373,8 +385,8 @@ def _caben_las_piezas(v, clave) -> None:
     # En un portátil, las cuatro primeras.
     (1366, ["columnas", "sobre_hoja", "tabla_arriba", "cuadre"]),
     # La 5 (lista, factura con lo leído al lado y totales) es para
-    # pantallas anchas, como dice su descripción.
-    (1600, ["una_a_una"]),
+    # pantallas anchas, como dice su descripción; y la 6, igual.
+    (1600, ["una_a_una", "panel_lote"]),
     (1920, CLAVES),
     (2560, CLAVES),
 ])

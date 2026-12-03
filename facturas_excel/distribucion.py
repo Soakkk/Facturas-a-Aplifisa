@@ -1,4 +1,5 @@
-"""Las distribuciones de la pantalla: los cinco prototipos del lienzo.
+"""Las distribuciones de la pantalla: los cinco prototipos del lienzo y,
+desde la 1.27, una sexta para pantalla ancha con el lote resumido al lado.
 
 El usuario los vio dibujados y quiere elegir en el propio programa el que
 mejor le vaya (Ver → Distribución de la pantalla). Todas usan las mismas
@@ -14,6 +15,8 @@ from dataclasses import dataclass, field
 COLUMNAS = "columnas"            # facturas | factura | totales
 TABLA_ARRIBA = "tabla_arriba"    # facturas a lo ancho; debajo factura | totales
 TOTALES_ABAJO = "totales_abajo"  # facturas | factura; debajo los totales
+PANEL_LOTE = "panel_lote"        # el lote de un vistazo | facturas y, debajo,
+                                 # los totales | factura
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,9 @@ class Distribucion:
     tabla_compacta: bool = False
     # Encima de los totales, cuántas facturas están listas y cuántas faltan.
     progreso: bool = False
+    # A la izquierda, «El lote de un vistazo»: los filtros como listas que
+    # se pulsan (los desplegables de encima de la tabla se quitan de la vista).
+    panel_lote: bool = False
     # Tamaños de partida de los divisores que usa.
     tamanos: dict = field(default_factory=dict)
 
@@ -86,6 +92,18 @@ DISTRIBUCIONES = (
         "columna. Para pantallas anchas.",
         COLUMNAS, tabla_compacta=True, progreso=True,
         tamanos={"revision": [520, 760, 620], "factura": [520, 440]}),
+    Distribucion(
+        "panel_lote", 6, "Panel del lote",
+        "filtrar con un clic y ver el lote de un vistazo",
+        "A la izquierda, el lote de un vistazo: cliente, cuántas están "
+        "listas y los filtros (estado, motivo, tipo, mes y bloque) como "
+        "listas que se pulsan. En el centro, la tabla y debajo los totales "
+        "con «Su suma»; a la derecha, la factura (la hoja arriba y lo leído "
+        "debajo). Para pantallas anchas.",
+        PANEL_LOTE, factura_vertical=True, totales_en_columna=False,
+        panel_lote=True,
+        tamanos={"revision": [270, 1380, 830], "centro": [760, 250],
+                 "factura": [620, 330]}),
 )
 
 POR_DEFECTO = "cuadre"
