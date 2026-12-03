@@ -302,12 +302,33 @@ def _ventana_grande(monkeypatch):
     v = _ventana()
     v.resize(1600, 1000)
     v.show()
-    for _ in range(3):
-        _app.processEvents()
+    _asentar(v)
     return v
 
 
-def test_los_totales_se_ajustan_a_sus_filas_al_filtrar(monkeypatch):
+def _asentar(v, tope=80):
+    """Deja que la pantalla termine de recolocarse. Al cambiar las filas de
+    los totales el alto se ajusta en varios pasos encadenados (sale la barra,
+    se quita, se mueve el divisor…) y cuántas vueltas de eventos hacen falta
+    depende del equipo: en Windows, una más que aquí, y la prueba miraba a
+    medio camino. Se espera a que nada cambie en varias vueltas seguidas."""
+    def foto():
+        return (tuple(v.split_principal.sizes()), v.tabla_totales.height(),
+                v.tabla_totales.maximumHeight(), v.tabla_su_suma.height(),
+                v.tabla_su_suma._hueco,
+                v.tabla_totales.verticalScrollBar().isVisible())
+    quieto, antes = 0, None
+    for _ in range(tope):
+        _app.processEvents()
+        ahora = foto()
+        quieto = quieto + 1 if ahora == antes else 0
+        antes = ahora
+        if quieto >= 4:
+            return
+    raise AssertionError(f"la pantalla no termina de recolocarse: {antes}")
+
+
+def test_los_totales_se_ajustan_a_sus_filas_al_filtrar(monkeypatch, letra):
     """Sin mover el divisor, al filtrar salen más filas y se ven todas
     (hasta el 40 % del alto); al quitar el filtro, vuelve a lo justo."""
     v = _ventana_grande(monkeypatch)
@@ -315,8 +336,7 @@ def test_los_totales_se_ajustan_a_sus_filas_al_filtrar(monkeypatch):
     sin_filtro = v.split_principal.sizes()[1]
     assert tabla.height() >= tabla.maximumHeight() - 2
     v.txt_buscar.setText("12345678Z")
-    for _ in range(3):
-        _app.processEvents()
+    _asentar(v)
     assert tabla.rowCount() == 4
     tamanos = v.split_principal.sizes()
     tope = int(0.4 * sum(tamanos))
@@ -325,18 +345,16 @@ def test_los_totales_se_ajustan_a_sus_filas_al_filtrar(monkeypatch):
     # Todas a la vista, salvo que no quepan en el 40 % (pantalla pequeña).
     assert tabla.height() >= tabla.maximumHeight() - 2 or tamanos[1] >= tope - 2
     v.txt_buscar.setText("")
-    for _ in range(3):
-        _app.processEvents()
+    _asentar(v)
     assert abs(v.split_principal.sizes()[1] - sin_filtro) <= 2
 
 
-def test_movido_a_mano_el_alto_de_los_totales_no_cambia_solo(monkeypatch):
+def test_movido_a_mano_el_alto_de_los_totales_no_cambia_solo(monkeypatch, letra):
     v = _ventana_grande(monkeypatch)
     v.split_principal.setSizes([600, 300])
     v.split_principal.splitterMoved.emit(600, 1)
     _app.processEvents()
     alto = v.split_principal.sizes()[1]
     v.txt_buscar.setText("12345678Z")
-    for _ in range(3):
-        _app.processEvents()
+    _asentar(v)
     assert v.split_principal.sizes()[1] == alto

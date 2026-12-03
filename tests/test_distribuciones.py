@@ -434,7 +434,7 @@ def test_los_titulos_de_las_tarjetas_van_a_la_misma_altura(guardado):
 
 
 # ------------------------------------------- lo que encontró la revisión
-def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(guardado):
+def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(guardado, letra):
     """Con la barra horizontal de los totales hay una fila de relleno en «Su
     suma»; si sale otro tipo de IVA, esa fila pasa a ser la del total y no
     puede quedarse con el alto de la barra."""
@@ -443,9 +443,20 @@ def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(gua
     v = _ventana(1366, 740)
     v._elegir_distribucion("columnas")
     _procesar()
-    v.txt_buscar.setText("G-")                   # cuatro ámbitos: barra
+    v.txt_buscar.setText("G-")                   # cuatro ámbitos
     _procesar(6)
     suma, t = v.tabla_su_suma, v.tabla_totales
+    # La barra sale si los cuatro ámbitos no caben a lo ancho, y eso depende
+    # de la letra (con la de Windows, más estrecha, a 1366 cabían y la
+    # prueba no llegaba a lo que mira): se estrechan los totales hasta que
+    # no quepan, como haría el usuario con el divisor.
+    divisor = v.split_revision
+    minimos = [divisor.widget(i).minimumSizeHint().width()
+               for i in range(divisor.count())]
+    sobra = sum(divisor.sizes()) - sum(minimos)
+    divisor.setSizes([minimos[0] + sobra, *minimos[1:]])
+    _procesar(6)
+    assert t.horizontalScrollBar().maximum() > 0, "los totales caben aun al mínimo"
     assert suma._hueco > 0
     fila = next(i for i, f in enumerate(v.filas) if f.factura.num_factura == "G-3")
     v.tabla.item(fila, C_PCT).setText("4")        # sale el IVA del 4 %
