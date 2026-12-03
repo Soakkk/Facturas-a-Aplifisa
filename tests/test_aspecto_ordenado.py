@@ -155,8 +155,10 @@ def test_las_piezas_caben_en_la_ventana(tema, ancho, distribucion):
         v.close()
         pytest.skip(f"la pantalla de esta máquina no llega a {ancho} de ancho")
     principal = v.split_principal
+    from tests._minimos import desglose
     assert principal.minimumSizeHint().width() <= principal.width(), (
-        principal.minimumSizeHint().width(), principal.width())
+        f"{principal.minimumSizeHint().width()} > {principal.width()}\n"
+        + desglose(principal))
     for pieza in (v.tabla_card, v.factura_card, v.totales_card):
         esquina = pieza.mapTo(v, pieza.rect().topLeft())
         assert esquina.x() >= 0 and esquina.x() + pieza.width() <= v.width()
