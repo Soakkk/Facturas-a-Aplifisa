@@ -138,6 +138,40 @@ def test_una_exportacion_que_falla_no_deja_el_lote_cerrado(monkeypatch):
 
 
 # =====================================================================
+# F3. Un taco al revés hay que decidirlo antes de exportar
+# =====================================================================
+def test_exportar_un_taco_al_reves_pregunta_aunque_se_cerrara_su_aviso(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path, facturas=_ventas(5), tipo="venta",
+                    declarado="gastos")
+    v.banda.btn_cerrar.click()                # la X: no es decidirlo
+    vistos = []
+    _pulsar(monkeypatch, "No, revisar", vistos)
+    v._exportar_todo()
+    assert len(vistos) == 1
+    assert ("El taco «b1» se escaneó como gastos y 5 de 5 salen como "
+            "ingresos. ¿Es de ingresos?") in vistos[0]
+    assert os.listdir(v.escritorio) == []     # no se ha exportado nada
+    assert v._bloques[0]["tipo_declarado"] == "gastos"
+
+    _pulsar(monkeypatch, "Sí, es de ingresos", vistos)
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert v._bloques[0]["tipo_declarado"] == "ingresos"
+    assert len(vistos) == 2
+    assert [n.split("_")[0] for n in os.listdir(v.escritorio)] == ["INGRESOS"]
+
+
+def test_exportar_un_taco_ya_declarado_bien_no_pregunta(monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path, facturas=_ventas(5), tipo="venta",
+                    declarado="gastos")
+    v.banda.btn_deshacer.click()              # «Sí, es de ingresos»
+    v._exportar_todo()                        # sin preguntas (conftest)
+    v._esperar_archivo()
+    assert len(os.listdir(v.escritorio)) == 1
+
+
+# =====================================================================
 # F5. Las de otro año que se dejan fuera no se pierden de vista
 # =====================================================================
 def _diciembre_con_una_de_enero():

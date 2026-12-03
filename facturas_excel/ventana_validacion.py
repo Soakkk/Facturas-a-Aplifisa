@@ -748,6 +748,36 @@ class ValidacionMixin:
             self._texto_taco_al_reves = (texto, bloque)
             return
 
+    def _decidir_tacos_al_reves(self) -> bool:
+        """Antes de exportar: un taco que sigue contradiciendo lo que se dijo
+        al escanearlo hay que decidirlo (su aviso de la banda se puede
+        cerrar, o no llegar a verse, y sus líneas no van en ámbar por eso).
+        Haber cerrado el aviso no vale: solo decir que sí. False: no se
+        exporta."""
+        for bloque, contrarias, total in self._tacos_al_reves():
+            dicho = bloque["tipo_declarado"]
+            parece = "ingresos" if dicho == "gastos" else "gastos"
+            caja = QMessageBox(self)
+            caja.setIcon(QMessageBox.Warning)
+            caja.setWindowTitle("Taco declarado al revés")
+            caja.setText(
+                f"El taco «{bloque['nombre']}» se escaneó como {dicho} y "
+                f"{contrarias} de {total} salen como {parece}. "
+                f"¿Es de {parece}?")
+            caja.setInformativeText(
+                "Gasto o ingreso se decide por el NIF del cliente: si el "
+                "cliente del lote no es el de estas facturas, saldrían todas "
+                "al lado contrario. Si no es eso, revise el taco antes de "
+                "exportar.")
+            si = caja.addButton(f"Sí, es de {parece}", QMessageBox.AcceptRole)
+            no = caja.addButton("No, revisar", QMessageBox.RejectRole)
+            caja.setDefaultButton(no)
+            caja.exec()
+            if caja.clickedButton() is not si:
+                return False
+            self._declarar_taco(bloque, parece)
+        return True
+
     def _taco_avisado(self, texto: str) -> None:
         """La persona ha cerrado el aviso del taco al revés (o ha pulsado su
         botón): ya no se repite. Y si queda otro taco igual, va ahora."""

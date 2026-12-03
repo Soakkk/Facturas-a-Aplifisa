@@ -498,6 +498,8 @@ class AplifisaMixin:
             # (y cuáles han salido de él).
             self._decidir_otro_anio()
             return
+        if not self._decidir_tacos_al_reves():
+            return
         por_tipo, excluidas, errores, pendientes_revision = \
             self._clasificar_exportacion()
 
