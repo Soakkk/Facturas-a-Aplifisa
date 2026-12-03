@@ -468,7 +468,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Ver juntas las facturas pendientes que tienen el mismo aviso, "
             "con cuántas son. Para darlas por buenas de una vez: Ctrl+A y "
             "«Marcar revisada» (o «Por el total»). Solo se marcan las que se "
-            "ven.")
+            "ven y no tienen además otro aviso: esas se dejan para mirarlas "
+            "una a una.")
         self.combo_filtro_motivo.currentIndexChanged.connect(self._aplicar_filtro)
         # Por mes: para cuadrar mes a mes con el listado de Aplifisa (los
         # totales de «Lo que se ve» son los de ese mes).
@@ -3720,6 +3721,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._avisar(f"Este {self._motivo_por_el_total()}: ya registra "
                          "todas sus compras por el total.", INFO)
             return
+        seleccionadas, dejadas = self._solo_del_motivo_filtrado(seleccionadas)
+        if not seleccionadas:
+            self._avisar(self._texto_dejadas(dejadas, "Ninguna por el total"),
+                         AVISO)
+            return
         del_documento = self._filas_de_los_documentos(seleccionadas)
         fuentes = []
         for fila in del_documento:
@@ -3749,8 +3755,39 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if exportadas:
             texto += (" OJO: ya estaba exportada a Aplifisa con el desglose "
                       "anterior: corríjala allí también.")
-        self._avisar(texto, AVISO if exportadas else EXITO,
+        if dejadas:
+            texto = self._texto_dejadas(dejadas, texto.rstrip("."))
+        self._avisar(texto, AVISO if exportadas or dejadas else EXITO,
                      deshacer=lambda: aplicar(not poner))
+
+    def _solo_del_motivo_filtrado(self, seleccionadas) -> tuple:
+        """Con el filtro por motivo puesto y varias filas seleccionadas
+        (Ctrl+A), solo se da salida a las que no tienen MÁS avisos que ese:
+        una con «sin NIF del cliente» y además «el total no cuadra» se
+        confirmaba entera sin haber mirado lo segundo. Devuelve (las que sí,
+        cuántas se dejan). Una fila sola se marca como siempre: es la que la
+        persona tiene delante, con todos sus avisos a la vista."""
+        motivo = self.combo_filtro_motivo.currentData()
+        if motivo is None or len(seleccionadas) < 2:
+            return list(seleccionadas), 0
+        marcar, dejadas = [], 0
+        for fila in seleccionadas:
+            otros = {titulo
+                     for r in self._filas_de_los_documentos([fila])
+                     for titulo in self._motivos_fila(self.filas[r])} - {motivo}
+            if otros:
+                dejadas += 1
+            else:
+                marcar.append(fila)
+        return marcar, dejadas
+
+    @staticmethod
+    def _texto_dejadas(dejadas: int, hecho: str) -> str:
+        return (f"{hecho}; {dejadas} "
+                + ("tienen" if dejadas != 1 else "tiene")
+                + " además otros avisos y se "
+                + ("han" if dejadas != 1 else "ha") + " dejado: "
+                + ("mírelas una a una." if dejadas != 1 else "mírela aparte."))
 
     def _filas_seleccionadas(self) -> list[int]:
         """Las filas seleccionadas QUE SE VEN. Con un filtro o una búsqueda
@@ -3773,6 +3810,13 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if not seleccionadas:
             self._avisar("Seleccione una o varias filas ámbar.", AVISO)
             return None
+        dejadas = 0
+        if filas is None:
+            seleccionadas, dejadas = self._solo_del_motivo_filtrado(seleccionadas)
+            if not seleccionadas:
+                self._avisar(self._texto_dejadas(dejadas, "Ninguna revisada"),
+                             AVISO)
+                return None
         filas = self._filas_de_los_documentos(seleccionadas)
         confirmadas = []
         for fila in filas:
@@ -3802,6 +3846,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if confirmadas:
             texto = (f"{len(confirmadas)} línea(s) revisada(s): ya pueden "
                      "exportarse.")
+            if dejadas:
+                texto = self._texto_dejadas(
+                    dejadas, f"{len(confirmadas)} revisada"
+                    + ("s" if len(confirmadas) != 1 else ""))
             self.lbl_estado.setText(texto)
 
             def deshacer():
@@ -3814,7 +3862,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 self._revalidar_todo()
                 self._avisar("Revisión deshecha: vuelven a estar pendientes.",
                              INFO)
-            self._avisar(texto, EXITO, deshacer=deshacer)
+            self._avisar(texto, AVISO if dejadas else EXITO,
+                         deshacer=deshacer)
             return deshacer
         if ya_corregidas:
             self._avisar("Ya cuenta como revisada (corregida a mano): puede "

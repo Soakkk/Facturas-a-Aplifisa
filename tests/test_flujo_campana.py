@@ -148,16 +148,41 @@ def test_el_filtro_por_motivo_deja_ver_y_confirmar_solo_esas():
     assert v._hay_filtro_activo()
     v.tabla.selectAll()                       # Ctrl+A
     v._marcar_revisada()
-    # Las tres del motivo quedan revisadas; la del total que no cuadra, no.
+    # Las que solo tienen ese aviso quedan revisadas. La T-2, que además no
+    # cuadra, no: se confirmaría sin haber mirado su otro aviso.
     assert [f.factura.revision_confirmada for f in v.filas] == [
-        True, True, True, False, False]
-    # El filtro sigue puesto, con lo que queda: nada.
+        True, False, True, False, False]
+    assert v.banda.lbl.text() == (
+        "2 revisadas; 1 tiene además otros avisos y se ha dejado: "
+        "mírela aparte.")
+    # El filtro sigue puesto, con lo que queda: esa.
     assert v.combo_filtro_motivo.currentData() == "Sin NIF del cliente (art. 97)"
+    assert v.combo_filtro_motivo.currentText().startswith("1 · ")
+    assert [v.tabla.isRowHidden(r) for r in range(5)] == [
+        True, False, True, True, True]
+    # Una sola, con sus avisos delante, se marca como siempre.
+    v.tabla.selectRow(1)
+    v._marcar_revisada()
+    assert v.filas[1].factura.revision_confirmada
     assert v.combo_filtro_motivo.currentText().startswith("0 · ")
-    assert all(v.tabla.isRowHidden(r) for r in range(5))
     v._limpiar_filtros()
     assert not any(v.tabla.isRowHidden(r) for r in range(5))
     assert _opciones_motivo(v) == ["Todos los motivos", "1 · El total no cuadra"]
+
+
+def test_por_el_total_con_filtro_por_motivo_deja_las_que_tienen_mas_avisos():
+    from facturas_excel.procesar import FacturaProcesada
+    v = _con_motivos()
+    leidas = [f.factura for f in v.filas]
+    v._bloques[0]["procesadas"] = [
+        (b"", FacturaProcesada("gasto", [f], "622", "G13", "", 1))
+        for f in leidas]
+    v.combo_filtro_motivo.setCurrentIndex(1)
+    v.tabla.selectAll()
+    v._alternar_por_el_total()
+    assert [bool(f.no_deducible) for f in leidas] == [
+        True, False, True, False, False]
+    assert "1 tiene además otros avisos y se ha dejado" in v.banda.lbl.text()
 
 
 # =====================================================================
