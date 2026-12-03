@@ -489,3 +489,35 @@ def test_el_json_que_ya_no_se_repite_no_cuenta_como_peticion_repetida(
     with pytest.raises(extraccion.ErrorLectura):
         extractor._leer_con("gemini-uno", b"imagen", 1)
     assert extractor.reintentos == {"json": 2}        # tres peticiones
+
+
+# =====================================================================
+# F14. Los motivos del filtro: títulos fijos, sin cifras ni nombres
+# =====================================================================
+def test_los_motivos_nuevos_tienen_su_titulo():
+    from facturas_excel import motivos
+    assert motivos.titulos(
+        "Faltan 2 facturas de PROVEEDOR PRUEBA SL: la numeración salta. "
+        "¿Se han traspapelado?") == ("Hueco en la numeración",)
+    assert motivos.titulos(
+        "Rectifica a la factura F-22, que no está en este lote: la original "
+        "no consta en el registro: compruebe que está registrada.") == (
+            "Rectificativa",)
+    assert motivos.titulos(
+        "Sustituye a la factura A-1, que no está en este lote: la original "
+        "no se registra.") == ("Sustituida por otra",)
+
+
+@pytest.mark.parametrize("aviso", [
+    "PROVEEDOR PRUEBA SL factura 2026-0012 no encaja con lo anterior",
+    "Compruebe a JUAN PRUEBA",
+    "El proveedor Talleres Prueba no está dado de alta",
+    "Salta del F-12 al F-15",
+    "Lleva 3 hojas de más",
+])
+def test_un_aviso_desconocido_con_cifras_o_nombres_va_a_otros_avisos(aviso):
+    from facturas_excel import motivos
+    assert motivos.titulos(aviso) == (motivos.OTROS,)
+    # Y el que no trae nada de eso conserva su principio como título.
+    assert motivos.titulos("Aviso raro del proveedor «UNO SL»: 12,50 de más") \
+        == ("Aviso raro del proveedor",)

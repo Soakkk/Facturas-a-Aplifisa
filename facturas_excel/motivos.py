@@ -31,7 +31,10 @@ _TITULOS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("factura duplicada",), "Duplicada en el lote"),
     (("fuera del trimestre",), "Fuera del trimestre"),
     (("año distinto",), "Año distinto al del lote"),
-    (("sustituida", "sustitución"), "Sustituida por otra"),
+    (("la numeración salta",), "Hueco en la numeración"),
+    (("rectifica a la factura",), "Rectificativa"),
+    (("sustituye a la factura", "sustituida", "sustitución"),
+     "Sustituida por otra"),
     (("hoja no leída",), "Hoja no leída"),
     (("ingreso leído al revés",), "Ingreso leído al revés"),
     (("dijo que este taco era de", "es la única factura de su bloque",
@@ -79,8 +82,16 @@ def _titulo_generico(texto: str) -> str:
     """Un aviso que no está en la lista: su principio, sin cifras ni nombres
     (lo que va entre comillas o paréntesis), para que los iguales se junten."""
     limpio = re.sub(r"«[^»]*»|\([^)]*\)", "", texto)
-    limpio = re.split(r"[:.;]", limpio, maxsplit=1)[0]
-    limpio = " ".join(re.sub(r"\d[\d.,/%€]*", "", limpio).split())
+    limpio = " ".join(re.split(r"[:.;]", limpio, maxsplit=1)[0].split())
+    # El título se ve en el desplegable y junta avisos: no puede llevar ni
+    # una cifra (un nº de factura, un importe) ni un nombre propio (una
+    # palabra en mayúsculas, o con mayúscula inicial que no sea la primera).
+    # Ante la duda, al cajón de «Otros avisos».
+    palabras = limpio.split()
+    if not palabras or re.search(r"\d", limpio) or any(
+            re.search(r"[A-ZÁÉÍÓÚÑÜ]", p[1:] if i == 0 else p)
+            for i, p in enumerate(palabras)):
+        return OTROS
     if len(limpio) > _LARGO:
         limpio = limpio[:_LARGO].rsplit(" ", 1)[0] + "…"
     return limpio or OTROS
