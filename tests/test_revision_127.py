@@ -702,3 +702,20 @@ def test_el_aviso_del_tope_con_tarifa_conocida_no_habla_de_estimacion():
     aviso = costes.aviso_tope()
     assert "superado el tope" in aviso and "estimación" not in aviso
     assert "fallarán" not in aviso
+
+
+# =====================================================================
+# F20. lecturas.log lleva el nombre del fichero: que se sepa
+# =====================================================================
+def test_el_diagnostico_advierte_de_que_los_tiempos_llevan_nombres_de_fichero():
+    from PySide6.QtWidgets import QLabel
+    from facturas_excel import tiempos
+    from facturas_excel.dialogo_pendientes import DialogoPendientes
+    # El registro lleva el nombre del fichero, que puede ser el del cliente…
+    assert "CLIENTE PRUEBA 4T.pdf" in tiempos.linea(
+        tiempos.Cronometro("/x/CLIENTE PRUEBA 4T.pdf").resumen(0))
+    # …así que ni la cabecera lo niega ni el diagnóstico lo calla.
+    assert "Ningún dato de las facturas" not in tiempos.__doc__
+    d = DialogoPendientes("1.27.0", al_arrancar=False)
+    rotulos = [x.text() for x in d.findChildren(QLabel)]
+    assert any("incluye nombres de fichero" in t for t in rotulos)

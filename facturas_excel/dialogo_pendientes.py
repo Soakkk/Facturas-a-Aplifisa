@@ -55,7 +55,8 @@ class DialogoPendientes(QDialog):
         # qué una lectura «tardó mucho».
         lecturas = tiempos.ultimas(30)
         etiqueta_tiempos = QLabel(
-            "Tiempos de las últimas lecturas  ·  " + tiempos.ruta())
+            "Tiempos de las últimas lecturas  ·  " + tiempos.ruta()
+            + "  ·  " + tiempos.AVISO_NOMBRES)
         etiqueta_tiempos.setObjectName("textoSuave")
         etiqueta_tiempos.setTextInteractionFlags(Qt.TextSelectableByMouse)
         raiz.addWidget(etiqueta_tiempos)

@@ -5,7 +5,10 @@ cada hoja) o Gemini (que contesta despacio, pide esperar o no contesta y se
 reintenta en silencio). Sin medirlo no se sabe. De cada bloque leído se apunta
 una línea: el nombre del fichero, las hojas, el modelo que contestó, lo que se
 tardó en preparar las imágenes, lo que tardó Gemini por hoja (mínimo, media y
-máximo), los reintentos y el total. Ningún dato de las facturas.
+máximo), los reintentos y el total. De lo que hay DENTRO de las facturas no
+se apunta nada (ni importes, ni NIF, ni proveedores); el nombre del fichero
+sí, y puede llevar el del cliente: quien mande este registro a alguien tiene
+que saberlo (AVISO_NOMBRES, que el diagnóstico enseña a su lado).
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ SEGUNDOS_LENTO = 15.0
 # Por qué se repite una petición: Google pide esperar (429), está saturado
 # (503), no contesta a tiempo o devuelve una respuesta que no se entiende.
 CLASES_REINTENTO = ("429", "503", "timeout", "json")
+# Lo que hay que saber antes de copiar o mandar lecturas.log.
+AVISO_NOMBRES = "incluye nombres de fichero (pueden llevar el del cliente)"
 # Mientras se lee: a partir de aquí esperando la respuesta de una hoja, la
 # barra de estado lo dice (lo normal son de 2 a 5 segundos).
 SEGUNDOS_AVISO_ESPERA = 20.0
