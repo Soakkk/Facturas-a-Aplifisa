@@ -22,12 +22,17 @@ usa para comprobar que, sin los arreglos, estos escenarios fallan).
 """
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
 import re
 import sys
 import threading
 import time
+
+# Si el proceso se cae de golpe (en Windows, una violación de acceso), que
+# quede dicho en stderr dónde estaba cada hilo: la prueba lo enseña.
+faulthandler.enable()
 
 ESCENARIO, CARPETA = sys.argv[1], os.path.abspath(sys.argv[2])
 RAIZ = os.environ.get("RAIZ_PROGRAMA") or os.path.dirname(

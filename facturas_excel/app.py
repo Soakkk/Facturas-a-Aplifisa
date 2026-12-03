@@ -119,6 +119,27 @@ MUESTRA_CADA_S = 60
 ESPERA_HILOS_AL_SALIR_S = 2
 
 
+def _terminar_proceso() -> None:
+    """Acaba el proceso ya, con hilos todavía trabajando.
+
+    En Windows `os._exit` pasa por ExitProcess, que mata a los demás hilos
+    donde estén y luego descarga las DLL (Qt, el SDK…): si uno tenía algo a
+    medias, esa descarga puede caerse con una violación de acceso y el
+    programa «se cierra mal» aunque ya estaba todo guardado. TerminateProcess
+    no descarga nada. Lo que hubiera que guardar ya está en disco."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+            kernel32.TerminateProcess(kernel32.GetCurrentProcess(), 0)
+        except Exception:
+            pass
+    os._exit(0)
+
+
 class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixin,
                         FichaMixin, QMainWindow):
     def __init__(self, comprobar_updates: bool = True,
@@ -1564,7 +1585,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 flujo.flush()
             except Exception:
                 pass
-        os._exit(0)
+        _terminar_proceso()
 
     def _crear_atajos(self):
         """Lo que se usa cada dia, a un tecleo. No se tocan Supr ni Ctrl+Z:
@@ -2285,6 +2306,13 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Desde aquí no se empieza a leer nada ni se pregunta nada de la
         # lectura, y lo que llegue tarde no toca el lote.
         self._cerrando = True
+        # El reloj que dice a qué se espera de Gemini ya no tiene qué decir.
+        try:
+            reloj = getattr(self, "_reloj_espera", None)
+            if reloj is not None:
+                reloj.stop()
+        except Exception:
+            pass
         # Lo que se estaba señalando en el documento no hace falta ya.
         if getattr(self, "_hilo_localizar", None):
             self._hilo_localizar.cancelar()
