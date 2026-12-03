@@ -70,6 +70,7 @@ class DialogoCuadre(QDialog):
         self._lote = list(lote or [])
         self._listados = {}            # tipo -> Registro
         self._rutas = {}
+        self._periodo_deducido = {}    # tipo -> (desde, hasta) del listado
         self.cuadre = None
         self._fila_elegida = -1
         raiz = QVBoxLayout(self)
@@ -246,6 +247,9 @@ class DialogoCuadre(QDialog):
             f"{os.path.basename(ruta)}: {registro.facturas} facturas" + aviso)
         self._elegir_cliente_del_listado(registro)
         inicio, fin = cuadre_anual.periodo_de_listado(registro)
+        # El periodo que sale del listado: si nadie lo cambia, el cuadre
+        # sabe que no lo ha elegido una persona.
+        self._periodo_deducido[tipo] = (inicio, fin) if inicio else None
         if inicio:
             self.desde[tipo].setDate(_qdate(inicio))
             self.hasta[tipo].setDate(_qdate(fin))
@@ -290,7 +294,10 @@ class DialogoCuadre(QDialog):
         if self._lote and cuadre_anual.mismo_cliente((nif, nombre), self._cliente_lote):
             programa = cuadre_anual.juntar(
                 programa, cuadre_anual.facturas_del_lote(self._lote))
-        self.cuadre = cuadre_anual.cuadrar(programa, aplifisa, periodos)
+        deducidos = {tipo for tipo, periodo in periodos.items()
+                     if self._periodo_deducido.get(tipo) == periodo}
+        self.cuadre = cuadre_anual.cuadrar(programa, aplifisa, periodos,
+                                           deducidos)
         for registro in self._listados.values():
             otro = cuadre_anual.aviso_de_cliente(registro, (nif, nombre))
             if otro:

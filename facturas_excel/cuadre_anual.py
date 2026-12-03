@@ -841,13 +841,29 @@ def _de_base_parecida(x, por_base) -> List:
     return [y for k in (-1, 0, 1) for y in por_base.get((x.tipo, round(x.base) + k), ())]
 
 
+def _hoy() -> date:
+    return date.today()
+
+
+def _fin_de_trimestre(dia: date) -> bool:
+    return dia.month % 3 == 0 and \
+        dia.day == calendar.monthrange(dia.year, dia.month)[1]
+
+
 def cuadrar(programa: List[FacturaPrograma], aplifisa: List[FacturaAplifisa],
-            periodos: Dict[str, Tuple[date, date]]) -> Cuadre:
+            periodos: Dict[str, Tuple[date, date]],
+            deducidos: Optional[Iterable[str]] = None) -> Cuadre:
     """Factura a factura. `periodos`: {tipo: (desde, hasta)} de cada listado
     cargado (gastos con compras, ingresos con ventas). Todas las líneas del
-    listado se comprueban; el periodo dice qué guardadas se reclaman."""
+    listado se comprueban; el periodo dice qué guardadas se reclaman.
+
+    `deducidos`: los tipos cuyo periodo es el que salió del propio listado,
+    sin tocar (None: todos). Solo en esos puede pasar que el periodo se haya
+    quedado corto sin que nadie lo decidiera: ver más abajo."""
     cuadre = Cuadre(periodos=dict(periodos))
     tipos = tuple(periodos)
+    deducidos = set(tipos if deducidos is None else deducidos)
+    hoy = _hoy()
 
     def en_periodo(x) -> bool:
         desde, hasta = periodos[x.tipo]
@@ -913,7 +929,17 @@ def cuadrar(programa: List[FacturaPrograma], aplifisa: List[FacturaAplifisa],
             hasta = periodos[p.tipo][1]
             if p.dia > hasta:
                 cuadre.fuera_programa_despues += 1
-                if p.exportada and p.dia.year == hasta.year:
+                # Sin «todo bien» solo cuando huele a que falta importar: el
+                # periodo es el que salió del listado (nadie lo ha puesto
+                # así) y ese año ya ha terminado (el listado tendría que
+                # ser el del año entero) o no acaba en fin de trimestre.
+                # Un trimestre cerrado a mitad de año, o un periodo puesto
+                # a mano, es lo que se quería cuadrar: lo de después se dice
+                # en naranja y no quita el verde.
+                if p.exportada and p.dia.year == hasta.year \
+                        and p.tipo in deducidos \
+                        and (hasta.year < hoy.year
+                             or not _fin_de_trimestre(hasta)):
                     cuadre.despues_exportadas.append(p)
             continue
         pista = ""

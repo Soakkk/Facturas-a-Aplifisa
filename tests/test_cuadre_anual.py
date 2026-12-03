@@ -941,11 +941,12 @@ def test_lo_del_lote_de_despues_del_periodo_se_dice_en_naranja(tmp_path):
     dialogo.close()
 
 
-def test_sin_el_4t_en_aplifisa_no_hay_todo_bien(tmp_path):
+def test_sin_el_4t_en_aplifisa_no_hay_todo_bien(tmp_path, monkeypatch):
     """Cierre del año: el listado acaba en septiembre porque el 4T no se ha
     importado. El periodo sale del listado, lo de octubre a diciembre queda
-    «fuera» y antes salía «✓ Todo bien»."""
+    «fuera» y antes salía «✓ Todo bien». Se cuadra en enero de 2027."""
     from facturas_excel.dialogo_cuadre import DialogoCuadre
+    monkeypatch.setattr(cuadre_anual, "_hoy", lambda: date(2027, 1, 20))
     _guardar(tmp_path, [_f("A-1", "15/02/2026", "PROVEEDOR UNO SL", 100.0, 21.0),
                         _f("A-2", "20/09/2026", "PROVEEDOR UNO SL", 40.0, 8.4),
                         _f("A-7", "05/10/2026", "PROVEEDOR UNO SL", 50.0, 10.5),
@@ -978,6 +979,56 @@ def test_sin_el_4t_en_aplifisa_no_hay_todo_bien(tmp_path):
     assert not dialogo.cuadre.despues_exportadas
     assert len(_por_estado(dialogo.cuadre)[FALTA_APLIFISA]) == 3
     dialogo.close()
+
+
+def _cuadre_hasta_septiembre(tmp_path, monkeypatch, hoy, hasta=None):
+    """Listado que acaba en septiembre de 2026 y dos facturas exportadas de
+    octubre y noviembre, cuadrado el día `hoy`."""
+    from PySide6.QtCore import QDate
+    from facturas_excel.dialogo_cuadre import DialogoCuadre
+    monkeypatch.setattr(cuadre_anual, "_hoy", lambda: hoy)
+    _guardar(tmp_path, [_f("A-1", "15/02/2026", "PROVEEDOR UNO SL", 100.0, 21.0),
+                        _f("A-2", "20/09/2026", "PROVEEDOR UNO SL", 40.0, 8.4),
+                        _f("A-7", "05/10/2026", "PROVEEDOR UNO SL", 50.0, 10.5),
+                        _f("A-8", "12/11/2026", "PROVEEDOR DOS SL", 30.0, 6.3)])
+    listado = _listado_pdf(tmp_path / "compras.pdf", [
+        ("1", "15/02/2026", "PROVEEDOR UNO SL", "100,00", "21,00", "121,00"),
+        ("2", "20/09/2026", "PROVEEDOR UNO SL", "40,00", "8,40", "48,40")])
+    dialogo = DialogoCuadre(cliente=CLIENTE)
+    dialogo.cargar_listado(listado)
+    if hasta:
+        dialogo.hasta["gasto"].setDate(QDate(*hasta))
+    dialogo.cuadrar()
+    c, texto = dialogo.cuadre, dialogo.resumen.text()
+    dialogo.close()
+    return c, texto
+
+
+def test_un_trimestre_cerrado_a_mitad_de_anio_no_pierde_el_verde(
+        tmp_path, monkeypatch):
+    """El cuadre del 3T hecho en noviembre: lo exportado de octubre y
+    noviembre es del trimestre siguiente, que aún no toca. Se dice en
+    naranja y no quita el «todo bien»."""
+    c, texto = _cuadre_hasta_septiembre(tmp_path, monkeypatch, date(2026, 11, 20))
+    assert not c.despues_exportadas and c.todo_bien
+    assert "✓ Todo cuadra" in texto
+    assert "#86500A'>2 guardada(s) en el programa son de después del periodo" in texto
+
+
+def test_con_el_anio_ya_terminado_el_mismo_cuadre_sigue_en_rojo(
+        tmp_path, monkeypatch):
+    c, texto = _cuadre_hasta_septiembre(tmp_path, monkeypatch, date(2027, 1, 20))
+    assert len(c.despues_exportadas) == 2 and not c.todo_bien
+    assert "¿falta importar el 4T" in texto and "✓ Todo" not in texto
+
+
+def test_un_periodo_puesto_a_mano_tampoco_pierde_el_verde(tmp_path, monkeypatch):
+    """En enero, pero con el periodo cambiado a mano (hasta agosto): es lo
+    que se ha querido cuadrar."""
+    c, texto = _cuadre_hasta_septiembre(
+        tmp_path, monkeypatch, date(2027, 1, 20), hasta=(2026, 9, 29))
+    assert not c.despues_exportadas and c.todo_bien
+    assert "#86500A'>2 guardada(s) en el programa son de después" in texto
 
 
 def test_muchas_facturas_el_mismo_dia_en_poco_tiempo(tmp_path):
