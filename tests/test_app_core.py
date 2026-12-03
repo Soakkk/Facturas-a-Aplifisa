@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QMimeData, Qt, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from facturas_excel.app import (
     C_ESTADO, VentanaPrincipal, _argumentos,
@@ -172,7 +172,8 @@ def test_solo_la_factura_de_otro_ejercicio_queda_en_rojo():
     assert "lote es 2026" in erronea.toolTip()
     assert "F-102" in v.lbl_alerta_texto.text()
     fecha_erronea = v.tabla.item(2, C_FECHA)
-    assert fecha_erronea.background().color().name() == "#ffcdd2"
+    from facturas_excel.tabla_facturas import FONDO_CELDA_ERROR
+    assert fecha_erronea.background().color().name() == FONDO_CELDA_ERROR.lower()
     assert fecha_erronea.font().bold()
     assert "AÑO DISTINTO" in fecha_erronea.toolTip()
 
@@ -309,7 +310,7 @@ def test_barra_rapida_y_acciones_se_adaptan_a_portatiles():
     etiquetas = {etiqueta.text() for etiqueta in v.findChildren(QLabel)}
     # Por su nombre: en una ventana estrecha algunos se quedan con el icono.
     botones = {boton.accessibleName() or boton.text()
-               for boton in v.findChildren(type(v.btn_siguiente))}
+               for boton in v.findChildren(QPushButton)}
     assert "Todo tu lote, a la vista" not in etiquetas
     # Sin logo, título ni «Mesa de revisión» en la cabecera.
     assert "fa" not in etiquetas and "Facturas a Aplifisa" not in etiquetas
@@ -346,13 +347,18 @@ def test_barra_rapida_y_acciones_se_adaptan_a_portatiles():
     assert "Seleccione las filas" in v.btn_unir_hojas.toolTip()
     # Si las acciones no caben, las ocasionales se quedan con el icono (y su
     # nombre en el globo) antes que ocupar otra fila.
-    for boton in (v.btn_unir_hojas, v.btn_limpiar_filtros,
-                  v.btn_quitar_bloque, v.btn_eliminar):
+    for boton in (v.btn_unir_hojas, v.btn_quitar_bloque, v.btn_eliminar):
         assert not boton.icon().isNull()
         assert boton.text() == "" or fila_de_accion(boton) == fila_de_accion(v.btn_siguiente)
         assert boton.toolTip().startswith(boton.accessibleName()) or boton.text()
+    # «Limpiar filtros» va con los filtros, encima de las acciones, y solo
+    # se ve cuando hay algo filtrado.
+    assert not v.btn_limpiar_filtros.icon().isNull()
+    assert v.btn_limpiar_filtros.isHidden()
+    assert fila_de_accion(v.btn_limpiar_filtros) == fila_de_accion(v.txt_buscar)
+    assert fila_de_accion(v.btn_limpiar_filtros) < fila_de_accion(v.btn_siguiente)
     for boton in (v.btn_siguiente, v.btn_revisada, v.btn_unir_hojas,
-                  v.btn_limpiar_filtros, v.btn_quitar_bloque, v.btn_eliminar):
+                  v.btn_quitar_bloque, v.btn_eliminar):
         assert not boton.isHidden()
         assert boton.width() >= boton.sizeHint().width()
         assert boton.sizePolicy().horizontalPolicy().name == "Maximum"
@@ -382,9 +388,10 @@ def test_barra_rapida_y_acciones_se_adaptan_a_portatiles():
         assert boton.toolButtonStyle() == Qt.ToolButtonTextUnderIcon, datos
     # El buscador tiene tamaño de buscador, no ocupa toda la fila (en una
     # ventana ancha, ni la mitad de la tabla).
-    assert 260 <= v.txt_buscar.width() <= 320
+    from facturas_excel.app import ANCHO_MAX_BUSCADOR, ANCHO_MIN_BUSCADOR
+    assert ANCHO_MIN_BUSCADOR <= v.txt_buscar.width() <= ANCHO_MAX_BUSCADOR
     assert v.txt_buscar.width() < v.tabla.width()
-    if v.tabla.width() >= 700:
+    if v.tabla.width() >= 2 * ANCHO_MAX_BUSCADOR:
         assert v.txt_buscar.width() < v.tabla.width() / 2
 
 

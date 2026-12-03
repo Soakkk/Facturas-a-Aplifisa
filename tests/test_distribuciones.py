@@ -1,4 +1,5 @@
-"""Ver → Distribución de la pantalla: los cinco prototipos del lienzo.
+"""Ver → Distribución de la pantalla: los cinco prototipos del lienzo (la
+sexta, «Panel del lote», tiene además sus pruebas en test_panel_lote.py).
 
 El usuario quería elegirlos en el propio programa para quedarse con el que
 mejor le vaya. Todas usan las mismas piezas (facturas, factura y totales);
@@ -44,15 +45,18 @@ def guardado(monkeypatch):
     return datos
 
 
-@pytest.fixture
-def tema_real():
+@pytest.fixture(params=[12, 14], ids=["letra_normal", "letra_ancha"])
+def tema_real(request):
     """Con el aspecto del programa (letra, estilo y hoja de estilo): las
     medidas mínimas dependen de él y, sin él, los botones de Windows piden
-    mucho más que en el programa de verdad. Se deja todo como estaba."""
+    mucho más que en el programa de verdad. Se deja todo como estaba.
+
+    También con «letra ancha»: en Windows (Segoe UI) los textos ocupan más
+    que con la letra de Linux, y así se ve aquí si algo deja de caber."""
     from facturas_excel.estilo import aplicar_tema
     antes = (_app.style().name(), QFont(_app.font()), QPalette(_app.palette()),
              _app.styleSheet())
-    aplicar_tema(_app)
+    aplicar_tema(_app, request.param)
     yield
     estilo, letra, paleta, hoja = antes
     _app.setStyleSheet(hoja)
@@ -93,12 +97,12 @@ def _ventana(ancho=1600, alto=950):
     return v
 
 
-def test_el_menu_ofrece_las_cinco_y_marca_la_elegida(guardado):
+def test_el_menu_ofrece_las_seis_y_marca_la_elegida(guardado):
     v = _ventana()
     # Cada una, con su número del lienzo y para qué va mejor.
     assert [a.text().split(" — ")[0] for a in v.acciones_distribucion.values()] == [
         "1 · Tres columnas", "2 · Lectura sobre la hoja", "3 · Tabla arriba",
-        "4 · Cuadre con su suma", "5 · Una a una"]
+        "4 · Cuadre con su suma", "5 · Una a una", "6 · Panel del lote"]
     assert all(" — " in a.text() and a.toolTip()
                for a in v.acciones_distribucion.values())
     # Por defecto, la de la 1.20 (la que eligió el usuario).
@@ -125,7 +129,15 @@ def test_cada_pieza_va_en_su_sitio_y_se_ve(guardado, clave):
     _procesar()
     d = v._distribucion
     principal = v.split_principal
-    if d.colocacion == distribucion.TABLA_ARRIBA:
+    if d.colocacion == distribucion.PANEL_LOTE:
+        assert [principal.widget(i) for i in range(principal.count())] == [
+            v.split_revision]
+        assert [v.split_revision.widget(i) for i in range(3)] == [
+            v.panel_lote, v.split_centro, v.factura_card]
+        assert [v.split_centro.widget(i) for i in range(2)] == [
+            v.tabla_card, v.totales_card]
+        assert v.panel_lote.isVisible() and v.panel_lote.arbol.isVisible()
+    elif d.colocacion == distribucion.TABLA_ARRIBA:
         assert [principal.widget(i) for i in range(principal.count())] == [
             v.tabla_card, v.split_inferior]
         assert [v.split_inferior.widget(i) for i in range(2)] == [
@@ -151,6 +163,9 @@ def test_cada_pieza_va_en_su_sitio_y_se_ve(guardado, clave):
     assert v.split_factura.orientation() == (
         Qt.Vertical if d.factura_vertical else Qt.Horizontal)
     assert v.tabla_su_suma.vertical == d.totales_en_columna
+    # El panel del lote, solo en la suya.
+    assert v.panel_lote.isVisible() == d.panel_lote
+    assert (v.split_centro.parent() is not None) == d.panel_lote
     v.close()
 
 
@@ -370,8 +385,10 @@ def _caben_las_piezas(v, clave) -> None:
     # En un portátil, las cuatro primeras.
     (1366, ["columnas", "sobre_hoja", "tabla_arriba", "cuadre"]),
     # La 5 (lista, factura con lo leído al lado y totales) es para
-    # pantallas anchas, como dice su descripción.
-    (1600, ["una_a_una"]),
+    # pantallas anchas, como dice su descripción; y la 6, igual.
+    (1600, ["una_a_una", "panel_lote"]),
+    (1920, CLAVES),
+    (2560, CLAVES),
 ])
 def test_cada_distribucion_cabe_en_su_pantalla(guardado, tema_real, ancho, claves):
     """Con el aspecto del programa."""
@@ -417,7 +434,7 @@ def test_los_titulos_de_las_tarjetas_van_a_la_misma_altura(guardado):
 
 
 # ------------------------------------------- lo que encontró la revisión
-def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(guardado):
+def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(guardado, letra):
     """Con la barra horizontal de los totales hay una fila de relleno en «Su
     suma»; si sale otro tipo de IVA, esa fila pasa a ser la del total y no
     puede quedarse con el alto de la barra."""
@@ -426,9 +443,20 @@ def test_en_columna_una_columna_nueva_no_deja_la_casilla_del_total_aplastada(gua
     v = _ventana(1366, 740)
     v._elegir_distribucion("columnas")
     _procesar()
-    v.txt_buscar.setText("G-")                   # cuatro ámbitos: barra
+    v.txt_buscar.setText("G-")                   # cuatro ámbitos
     _procesar(6)
     suma, t = v.tabla_su_suma, v.tabla_totales
+    # La barra sale si los cuatro ámbitos no caben a lo ancho, y eso depende
+    # de la letra (con la de Windows, más estrecha, a 1366 cabían y la
+    # prueba no llegaba a lo que mira): se estrechan los totales hasta que
+    # no quepan, como haría el usuario con el divisor.
+    divisor = v.split_revision
+    minimos = [divisor.widget(i).minimumSizeHint().width()
+               for i in range(divisor.count())]
+    sobra = sum(divisor.sizes()) - sum(minimos)
+    divisor.setSizes([minimos[0] + sobra, *minimos[1:]])
+    _procesar(6)
+    assert t.horizontalScrollBar().maximum() > 0, "los totales caben aun al mínimo"
     assert suma._hueco > 0
     fila = next(i for i, f in enumerate(v.filas) if f.factura.num_factura == "G-3")
     v.tabla.item(fila, C_PCT).setText("4")        # sale el IVA del 4 %

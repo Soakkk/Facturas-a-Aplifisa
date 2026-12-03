@@ -67,7 +67,7 @@ class DialogoModelos(QDialog):
         capa.addLayout(fila_disponibles)
         self.lbl_disponibles = QLabel("")
         self.lbl_disponibles.setWordWrap(True)
-        self.lbl_disponibles.setStyleSheet("color: #5D7084;")
+        self.lbl_disponibles.setObjectName("textoSuave")
         self.lbl_disponibles.setVisible(False)
         capa.addWidget(self.lbl_disponibles)
         self._hilo_modelos = None
@@ -84,7 +84,8 @@ class DialogoModelos(QDialog):
             capa_grupo.addWidget(boton)
             explicacion = QLabel(ayuda)
             explicacion.setWordWrap(True)
-            explicacion.setStyleSheet("color: #5D7084; padding-left: 22px;")
+            explicacion.setObjectName("textoSuave")
+            explicacion.setContentsMargins(22, 0, 0, 0)
             capa_grupo.addWidget(explicacion)
         capa.addWidget(grupo)
 
@@ -146,6 +147,11 @@ class DialogoModelos(QDialog):
         botones.accepted.connect(self.accept)
         botones.rejected.connect(self.reject)
         capa.addWidget(botones)
+        # Los textos largos van en varias líneas: el alto, el que piden a
+        # este ancho (si no, Qt los medía en una línea y salían cortados).
+        ancho = max(self.minimumWidth(), self.sizeHint().width())
+        self.resize(ancho, max(self.sizeHint().height(),
+                               capa.totalHeightForWidth(ancho)))
 
     # ------------------------------------------- modelos disponibles
     def ver_disponibles(self, api_key=None) -> None:

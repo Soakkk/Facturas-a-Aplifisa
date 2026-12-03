@@ -62,7 +62,7 @@ class DialogoOrden(QDialog):
             self.grupo.button(0).setChecked(True)
 
         self.lbl_tipo_operacion = QLabel(tipo_operacion)
-        self.lbl_tipo_operacion.setStyleSheet("font-weight: 600;")
+        self.lbl_tipo_operacion.setObjectName("etiquetaFuerte")
         self.lbl_tipo_operacion.setWordWrap(True)
         self.lbl_tipo_operacion.setToolTip(
             "Depende de si el cliente está en estimación directa. Se cambia en "

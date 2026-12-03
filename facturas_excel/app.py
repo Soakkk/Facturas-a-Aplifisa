@@ -8,6 +8,7 @@ plano -> autodetecta el cliente -> tabla de revision con miniatura y semaforo
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import copy
 import gc
 import os
@@ -52,9 +53,10 @@ from facturas_excel.consulta import (
     facturas_unicas, mes_de, nombre_mes, periodo_manual,
 )
 from facturas_excel.estilo import (
-    CHROME, CHROME_INK, aplicar_tema,
+    ALTO_CONTROL, CHROME, CHROME_INK, aplicar_tema,
 )
 from facturas_excel.panel_ficha import PanelFicha
+from facturas_excel.panel_lote import Opcion, PanelLote
 from facturas_excel import distribucion
 from facturas_excel.su_suma import ALTO_FILA_COLUMNA, TablaSuSuma, TablaTotales
 from facturas_excel.modelo import Factura
@@ -90,11 +92,20 @@ TODOS_LOS_MOTIVOS = "Todos los motivos"
 # Las tres tarjetas (facturas, factura, totales), con el mismo aire y el
 # título a la misma altura en cualquier distribución.
 MARGENES_TARJETA = (12, 10, 12, 10)
+# Separación entre controles de una fila y entre filas (escala del tema).
+SEPARACION = 8
+# Entre grupos de una misma fila (filtros | tipo | buscador).
+SEPARACION_GRUPOS = 16
+ANCHO_MIN_BUSCADOR = 180
+ANCHO_MAX_BUSCADOR = 420
+# Un botón que se queda solo con su icono (cuadrado, del alto de los demás).
+ALTO_BOTON_ICONO = 30
 ALTO_TITULO_TARJETA = 32
 from facturas_excel.ventana_comun import (  # noqa: F401
-    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, Divisor, EtiquetaCliente,
-    EtiquetaRecortada,
+    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, BotonJusto, BotonPrincipal,
+    Divisor, EtiquetaCliente, EtiquetaRecortada,
     ICONO_CORREGIDO, ICONO_ESTADO, ICONO_REVISADO, ICONO_SIN_VERIFICAR,
+    TEXTO_SIN_DOCUMENTO, TEXTO_VISOR_VACIO,
     TODOS_LOS_BLOQUES, _cabeceras_resumen, ruta_recurso,
     rutas_factura_de_mime,
 )
@@ -138,6 +149,27 @@ def _terminar_proceso() -> None:
         except Exception:
             pass
     os._exit(0)
+
+
+def _ancho_que_pide(widget) -> int:
+    """El ancho con el que un control se ve entero (lo que le dará la fila)."""
+    preferido = max(widget.minimumWidth(), widget.sizeHint().width(),
+                    widget.minimumSizeHint().width())
+    if widget.maximumWidth() < 16_777_215:
+        preferido = min(preferido, widget.maximumWidth())
+    return preferido
+
+
+# Lo que ocupa un desplegable además de su texto (márgenes, borde y flecha).
+MARCO_DESPLEGABLE = 46
+
+
+def _ancho_justo_desplegable(combo, minimo: int = 0) -> int:
+    """El ancho con el que se lee entero lo que tiene elegido ahora. La
+    lista puede traer textos más largos (un motivo de aviso): se ven al
+    desplegarla, no hace falta reservarles sitio en la fila."""
+    texto = combo.fontMetrics().horizontalAdvance(combo.currentText())
+    return max(minimo, texto + MARCO_DESPLEGABLE)
 
 
 class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixin,
@@ -303,9 +335,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         cliente_bar = QFrame()
         cliente_bar.setObjectName("cajaCliente")
         bloque_cliente = QGridLayout(cliente_bar)
-        bloque_cliente.setContentsMargins(6, 0, 6, 0)
+        bloque_cliente.setContentsMargins(4, 0, 8, 0)
         bloque_cliente.setHorizontalSpacing(8)
-        bloque_cliente.setVerticalSpacing(2)
+        bloque_cliente.setVerticalSpacing(4)
         etiqueta = QLabel("Cliente")
         etiqueta.setObjectName("textoSuave")
         self.lbl_cliente = EtiquetaCliente("Pendiente de detectar")
@@ -353,7 +385,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Por qué está a la vista: el lote trae recargo, o el cliente está en
         # recargo aunque ninguna factura del lote lo lleve impreso.
         self.lbl_hay_recargo = QLabel()
-        self.lbl_hay_recargo.setStyleSheet("font-weight: 600; color: #A16207;")
+        self.lbl_hay_recargo.setObjectName("avisoRecargo")
         lr_recargo.addWidget(self.lbl_hay_recargo)
         self.combo_recargo = ComboSinRueda()
         self.combo_recargo.addItem(
@@ -454,23 +486,23 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.caja_herramientas.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.caja_herramientas.setMinimumWidth(300)
         self.layout_herramientas = QVBoxLayout(self.caja_herramientas)
-        self.layout_herramientas.setSpacing(6)
-        self.layout_herramientas.setContentsMargins(0, 0, 0, 0)
+        self.layout_herramientas.setSpacing(SEPARACION)
+        self.layout_herramientas.setContentsMargins(0, 0, 0, 4)
         self.filas_herramientas = []
         # Filas de sobra: con la letra de Windows los filtros pueden ocupar
         # cuatro o cinco filas en un portátil y las acciones necesitan las
         # suyas (una fila vacía no ocupa sitio).
         for _ in range(10):
             fila_herramientas = QHBoxLayout()
-            fila_herramientas.setSpacing(8)
+            fila_herramientas.setSpacing(SEPARACION)
             fila_herramientas.setContentsMargins(0, 0, 0, 0)
-            fila_herramientas.addStretch(1)
             self.layout_herramientas.addLayout(fila_herramientas)
             self.filas_herramientas.append(fila_herramientas)
         self.lbl_mostrar = QPushButton()
         self.lbl_mostrar.setObjectName("botonIcono")
         self.lbl_mostrar.setIcon(QIcon(ruta_recurso("filter.svg")))
         self.lbl_mostrar.setFixedWidth(30)
+        self.lbl_mostrar.setFocusPolicy(Qt.NoFocus)
         self.lbl_mostrar.setToolTip("Filtrar las facturas mostradas")
         self.combo_filtro_estado = ComboSinRueda()
         self.combo_filtro_estado.addItems(
@@ -509,8 +541,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.combo_filtro_bloque.currentIndexChanged.connect(self._aplicar_filtro)
         self.txt_buscar = QLineEdit()
         self.txt_buscar.setObjectName("buscadorLote")
-        # Tamaño de buscador, no de barra: antes ocupaba todo el ancho.
-        self.txt_buscar.setFixedWidth(280)
+        # Se estira con el sitio que haya y se encoge sin salirse del panel
+        # (con ancho fijo se cortaba por el borde derecho a media ventana).
+        self.txt_buscar.setMinimumWidth(ANCHO_MIN_BUSCADOR)
+        self.txt_buscar.setMaximumWidth(ANCHO_MAX_BUSCADOR)
+        self.txt_buscar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.txt_buscar.addAction(
             QIcon(ruta_recurso("search.svg")), QLineEdit.LeadingPosition)
         self.txt_buscar.setPlaceholderText(
@@ -524,20 +559,25 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.botones_tipo = {}
         for valor, texto in (("todos", "Todos"), ("gasto", "Gastos"),
                              ("venta", "Ingresos")):
-            boton = QPushButton(texto)
+            boton = BotonJusto(texto)
             boton.setObjectName("filtroTipo")
             boton.setCheckable(True)
             boton.setProperty("tipoFiltro", valor)
             self.grupo_tipo.addButton(boton)
             self.botones_tipo[valor] = boton
         self.botones_tipo["todos"].setChecked(True)
+        # Las tres partes de un solo control (esquinas redondas solo fuera).
+        self.botones_tipo["todos"].setProperty("posicion", "primero")
+        self.botones_tipo["gasto"].setProperty("posicion", "medio")
+        self.botones_tipo["venta"].setProperty("posicion", "ultimo")
         self.grupo_tipo.buttonClicked.connect(self._aplicar_filtro)
         # Todos / Gastos / Ingresos, pequeños y juntos (al final salen dos
         # Excel distintos: es solo para mirar).
         self.caja_tipo = QWidget()
         capa_tipo = QHBoxLayout(self.caja_tipo)
         capa_tipo.setContentsMargins(0, 0, 0, 0)
-        capa_tipo.setSpacing(2)
+        capa_tipo.setSpacing(0)
+        self.caja_tipo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         for boton in self.botones_tipo.values():
             capa_tipo.addWidget(boton)
         cuerpo.addWidget(self.alerta)
@@ -552,17 +592,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Resultado de la última comparación con el listado de Aplifisa.")
         self.combo_filtro_registro.currentIndexChanged.connect(self._aplicar_filtro)
         self.combo_filtro_registro.setVisible(False)
-        self.btn_siguiente = QPushButton("Siguiente incidencia")
-        self.btn_siguiente.setObjectName("accionTabla")
+        # La acción principal del panel: el «botón por defecto» clásico.
+        self.btn_siguiente = BotonPrincipal("Siguiente incidencia")
+        self.btn_siguiente.setObjectName("accionPrincipal")
         self.btn_siguiente.setIcon(QIcon(ruta_recurso("arrow-right.svg")))
         self.btn_siguiente.clicked.connect(lambda: self._siguiente_incidencia())
-        self.btn_revisada = QPushButton("Marcar revisada")
-        self.btn_revisada.setObjectName("accionTabla")
+        self.btn_revisada = BotonJusto("Marcar revisada")
+        self.btn_revisada.setObjectName("accionDestacada")
         self.btn_revisada.setIcon(QIcon(ruta_recurso("check.svg")))
         self.btn_revisada.setToolTip(
             "Confirma que ha comparado con el PDF las filas ámbar seleccionadas.")
         self.btn_revisada.clicked.connect(lambda: self._marcar_revisada())
-        self.btn_unir_hojas = QPushButton("Unir hojas")
+        self.btn_unir_hojas = BotonJusto("Unir hojas")
         self.btn_unir_hojas.setObjectName("accionTabla")
         self.btn_unir_hojas.setIcon(QIcon(ruta_recurso("link.svg")))
         self.btn_unir_hojas.setToolTip(
@@ -571,30 +612,35 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_unir_hojas.clicked.connect(self._unir_hojas_seleccionadas)
         # Una factura de gasto cuyo IVA no se puede deducir (un tique sin los
         # datos del cliente, un restaurante, un regalo…): por el total.
-        self.btn_por_el_total = QPushButton("Por el total")
+        self.btn_por_el_total = BotonJusto("Por el total")
         self.btn_por_el_total.setObjectName("accionTabla")
         self.btn_por_el_total.setToolTip(
             "El IVA de las facturas de gasto seleccionadas no se puede deducir "
             "(arts. 96 y 97 de la Ley del IVA): se registran por el total, con "
             "el IVA dentro del gasto. Pulsar otra vez lo deshace.")
         self.btn_por_el_total.clicked.connect(self._alternar_por_el_total)
-        self.btn_limpiar_filtros = QPushButton("Limpiar filtros")
-        self.btn_limpiar_filtros.setObjectName("accionTabla")
+        self.btn_limpiar_filtros = BotonJusto("Limpiar filtros")
+        # Va con los filtros (no entre las acciones) y solo se ve cuando
+        # hay algo filtrado.
+        self.btn_limpiar_filtros.setObjectName("enlace")
         self.btn_limpiar_filtros.setIcon(QIcon(ruta_recurso("filter-x.svg")))
+        self.btn_limpiar_filtros.setToolTip(
+            "Quita todos los filtros y la búsqueda: se ve el lote entero.")
         self.btn_limpiar_filtros.clicked.connect(self._limpiar_filtros)
-        self.btn_quitar_bloque = QPushButton("Quitar bloque")
+        self.btn_limpiar_filtros.setVisible(False)
+        self.btn_quitar_bloque = BotonJusto("Quitar bloque")
         self.btn_quitar_bloque.setObjectName("accionPeligrosa")
         self.btn_quitar_bloque.setIcon(QIcon(ruta_recurso("trash.svg")))
         self.btn_quitar_bloque.setToolTip(
             "Quita del lote el bloque elegido en el desplegable (p.ej. si se ha "
             "cargado un PDF que no tocaba).")
         self.btn_quitar_bloque.clicked.connect(self._quitar_bloque)
-        self.btn_eliminar = QPushButton("Eliminar")
+        self.btn_eliminar = BotonJusto("Eliminar")
         self.btn_eliminar.setObjectName("accionPeligrosa")
         self.btn_eliminar.setIcon(QIcon(ruta_recurso("trash.svg")))
         self.btn_eliminar.setToolTip("Elimina del lote las filas seleccionadas.")
         self.btn_eliminar.clicked.connect(self._eliminar_seleccion)
-        self.btn_deshacer_borrado = QPushButton("Deshacer")
+        self.btn_deshacer_borrado = BotonJusto("Deshacer")
         self.btn_deshacer_borrado.setObjectName("accionTabla")
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)
@@ -606,6 +652,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 self.btn_deshacer_borrado):
             boton.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
             boton.setAccessibleName(boton.text())
+        # Todo lo de las filas de filtros y acciones, del mismo alto (Fusion
+        # da a cada clase de control el suyo: se alinean aquí).
+        for control in (
+                self.lbl_mostrar, self.combo_filtro_estado,
+                self.combo_filtro_motivo, self.combo_filtro_mes,
+                self.combo_filtro_bloque, self.combo_filtro_registro,
+                self.txt_buscar, *self.botones_tipo.values(),
+                self.btn_siguiente, self.btn_revisada, self.btn_unir_hojas,
+                self.btn_por_el_total, self.btn_limpiar_filtros,
+                self.btn_quitar_bloque, self.btn_eliminar,
+                self.btn_deshacer_borrado):
+            control.setFixedHeight(ALTO_CONTROL)
         # Nombre completo, abreviado y globo de cada acción: si no caben en
         # una fila, se acortan antes de pasar a otra (cada fila de botones
         # es una factura menos a la vista).
@@ -615,7 +673,6 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 (self.btn_siguiente, "Siguiente"),
                 (self.btn_revisada, "Revisada"),
                 (self.btn_unir_hojas, ""), (self.btn_por_el_total, "Total"),
-                (self.btn_limpiar_filtros, ""),
                 (self.btn_quitar_bloque, ""), (self.btn_eliminar, ""))}
         lt.addWidget(self.caja_herramientas)
         # Orden contable estable: clasificación y cuenta primero, identificación
@@ -636,6 +693,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.tabla.intro.connect(lambda: self._siguiente_incidencia())
         self.tabla.ctrl_intro.connect(self._correcta_y_siguiente)
         lt.addWidget(self.tabla, 1)
+        # Sin facturas no hay nada que revisar, unir ni quitar: las acciones
+        # se apagan (y la principal no llama la atención en vacío).
+        self.tabla.al_cambiar_vacia = self._activar_acciones_tabla
+        self._activar_acciones_tabla(self.tabla.rowCount() == 0)
 
         split.addWidget(tabla_card)
 
@@ -653,7 +714,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         titulo_visor = QLabel("Factura")
         titulo_visor.setObjectName("tituloSeccion")
         titulo_visor.setMinimumHeight(ALTO_TITULO_TARJETA)
-        self.lbl_origen = QLabel("Arrastre aquí un PDF o imágenes para comenzar")
+        self.lbl_origen = QLabel(TEXTO_SIN_DOCUMENTO)
         self.lbl_origen.setObjectName("textoSuave")
         self.lbl_origen.setWordWrap(True)
         barra_documento = QHBoxLayout()
@@ -705,8 +766,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Ocultar o ver lo que ha leído la IA al lado de la hoja. Oculto, "
             "se ve solo el estado y el motivo, y la hoja gana ancho.")
         barra_documento.addWidget(self.btn_plegar_lectura)
-        self.lbl_img = VisorDocumento(
-            "Suelte aquí las facturas\no use «Abrir PDF o imágenes»")
+        self.lbl_img = VisorDocumento(TEXTO_VISOR_VACIO)
         self.lbl_img.setObjectName("visor")
         self.lbl_img.setAlignment(Qt.AlignCenter)
         self.lbl_img.setMinimumWidth(250)
@@ -740,7 +800,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # «Revisar» va en la línea del título: así la hoja gana esa fila.
         self.titulo_visor = titulo_visor
         fila_titulo_visor = QHBoxLayout()
-        fila_titulo_visor.setSpacing(6)
+        fila_titulo_visor.setSpacing(SEPARACION)
         fila_titulo_visor.addWidget(titulo_visor)
         fila_titulo_visor.addStretch(1)
         lv.addLayout(fila_titulo_visor)
@@ -765,7 +825,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.panel_lectura = lectura
         lf = QVBoxLayout(lectura)
         lf.setContentsMargins(4, 0, 0, 0)
-        lf.setSpacing(2)
+        lf.setSpacing(4)
         titulo_ficha = QLabel("Lo que ha leído la IA")
         titulo_ficha.setObjectName("tituloSubseccion")
         lf.addWidget(titulo_ficha)
@@ -786,8 +846,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Revisar sin ir a la tabla: donde está la vista.
         fila_revisar = fila_titulo_visor
         # Texto corto: en un portátil la columna de la factura es estrecha.
-        self.btn_revisada_factura = QPushButton("Revisada")
-        self.btn_revisada_factura.setObjectName("accionTabla")
+        self.btn_revisada_factura = BotonJusto("Revisada")
+        self.btn_revisada_factura.setObjectName("accionDestacada")
         self.btn_revisada_factura.setIcon(QIcon(ruta_recurso("check.svg")))
         self.btn_revisada_factura.setToolTip(
             "Marcar revisada: confirma que ha comparado esta factura (en "
@@ -795,9 +855,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_revisada_factura.clicked.connect(self._marcar_revisada_actual)
         self.btn_revisada_factura.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         fila_revisar.addWidget(self.btn_revisada_factura)
-        self.btn_correcta_siguiente = QPushButton("Correcta · siguiente")
+        self.btn_correcta_siguiente = BotonPrincipal("Correcta · siguiente")
         self.btn_correcta_siguiente.setObjectName("accionPrincipal")
-        self.btn_correcta_siguiente.setIcon(QIcon(ruta_recurso("arrow-right-blanco.svg")))
+        self.btn_correcta_siguiente.setIcon(QIcon(ruta_recurso("arrow-right.svg")))
         self.btn_correcta_siguiente.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.btn_correcta_siguiente.setToolTip(
             "Da por buena esta factura (si está en ámbar, cuenta como "
@@ -805,6 +865,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Intro en la tabla pasa a la siguiente pendiente sin marcar nada.")
         self.btn_correcta_siguiente.clicked.connect(self._correcta_y_siguiente)
         fila_revisar.addWidget(self.btn_correcta_siguiente)
+        self.btn_correcta_siguiente.setEnabled(self.tabla.rowCount() > 0)
         split.addWidget(visor_card)
 
         split.splitterMoved.connect(self._divisor_revision_movido)
@@ -871,14 +932,14 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "listado de Aplifisa) para compararla con el programa.")
         self.btn_ver_su_suma.toggled.connect(self._ver_su_suma)
         cabecera_totales.addWidget(self.btn_ver_su_suma)
-        btn_copiar = QPushButton("Copiar")
+        btn_copiar = BotonJusto("Copiar")
         btn_copiar.setObjectName("compacto")
         btn_copiar.setToolTip(
             "Copia el resumen al portapapeles para pegarlo donde haga falta.")
         btn_copiar.clicked.connect(self._copiar_resumen)
         self.btn_copiar_totales = btn_copiar
         cabecera_totales.addWidget(btn_copiar)
-        self.btn_listado_totales = QPushButton("Listado PDF")
+        self.btn_listado_totales = BotonJusto("Listado PDF")
         self.btn_listado_totales.setObjectName("compacto")
         self.btn_listado_totales.setToolTip(
             "Guarda un listado imprimible con los totales y las facturas "
@@ -969,6 +1030,15 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.split_inferior.setObjectName("splitInferior")
         self.split_inferior.splitterMoved.connect(
             lambda *_: self._timer_divisores.start())
+        # Distribución 6: a la izquierda, el lote de un vistazo (otra vista de
+        # los filtros); en el centro, la tabla y debajo los totales.
+        self.panel_lote = PanelLote()
+        self.panel_lote.lbl_titulo.setMinimumHeight(ALTO_TITULO_TARJETA)
+        self.panel_lote.elegido.connect(self._elegir_en_panel_lote)
+        self.panel_lote.limpiar.connect(self._limpiar_filtros)
+        self.split_centro = Divisor(Qt.Vertical)
+        self.split_centro.setObjectName("splitCentro")
+        self.split_centro.splitterMoved.connect(self._divisor_totales_movido)
         # Doble clic en un asa: ese divisor, como venía en la distribución.
         for nombre, divisor in self._divisores():
             divisor.doble_clic.connect(
@@ -982,8 +1052,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         barra_estado = QFrame()
         barra_estado.setObjectName("barraEstado")
         pie = QHBoxLayout(barra_estado)
-        pie.setContentsMargins(12, 4, 12, 4)
-        pie.setSpacing(14)
+        pie.setContentsMargins(16, 6, 16, 6)
+        pie.setSpacing(16)
         self.lbl_estado = QLabel("Cargue o escanee un lote de facturas para empezar.")
         self.lbl_estado.setObjectName("textoSuave")
         # Un mensaje largo no ensancha la ventana: se recorta por la derecha.
@@ -1064,54 +1134,250 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                          + margenes.left() + margenes.right())
             if self.factura_card.width() < necesario:
                 boton.setText("")
-        filtros = (
-            self.lbl_mostrar, self.combo_filtro_estado,
-            self.combo_filtro_motivo, self.combo_filtro_mes, self.caja_tipo, self.txt_buscar, self.combo_filtro_bloque,
-            self.combo_filtro_registro,
-        )
-        acciones = (
-            self.btn_siguiente, self.btn_revisada, self.btn_unir_hojas,
-            self.btn_por_el_total, self.btn_limpiar_filtros,
-            self.btn_quitar_bloque, self.btn_eliminar, self.btn_deshacer_borrado,
-        )
-        for fila in self.filas_herramientas:
-            for elemento in filtros + acciones:
-                fila.removeWidget(elemento)
-        self.combo_filtro_bloque.setMinimumWidth(135)
-        self.combo_filtro_bloque.setMaximumWidth(220)
-        ancho_tabla = min(ancho, self.tabla.parentWidget().width())
-        disponible = max(320, ancho_tabla - 24)
+        self._repartir_filtros_y_acciones(ancho)
+
+    # Los desplegables de filtro, en su orden: estado · motivo · mes · bloque
+    # (y el de Aplifisa, que solo se ve tras cuadrar).
+    def _desplegables_filtro(self):
+        return (self.combo_filtro_estado, self.combo_filtro_motivo,
+                self.combo_filtro_mes, self.combo_filtro_bloque,
+                self.combo_filtro_registro)
+
+    def _acciones_tabla(self):
+        """(del flujo, secundarias, las que quitan) de la fila de acciones."""
+        return ((self.btn_siguiente, self.btn_revisada),
+                (self.btn_unir_hojas, self.btn_por_el_total),
+                (self.btn_deshacer_borrado, self.btn_quitar_bloque,
+                 self.btn_eliminar))
+
+    def _repartir_filtros_y_acciones(self, ancho: int) -> None:
+        """Arriba los filtros y debajo las acciones, por grupos enteros.
+
+        Filtros: desplegables · Todos/Gastos/Ingresos · buscador (que se
+        estira y se encoge) · «Limpiar filtros». Si no caben en una fila,
+        baja el grupo entero de tipo y buscador, nunca un control suelto; y
+        solo en un panel muy estrecho se reparten los desplegables.
+        Acciones: las del flujo a la izquierda y las que quitan, a la derecha.
+        """
         def oculto(widget) -> bool:
             # Ocultado a propósito (no solo porque la ventana aún no se ve).
             return (widget.testAttribute(Qt.WA_WState_ExplicitShowHide)
                     and widget.testAttribute(Qt.WA_WState_Hidden))
 
-        self._compactar_acciones(acciones, disponible)
-        fila_actual = -1
-        ultima = len(self.filas_herramientas) - 1
-        for grupo in (filtros, acciones):
-            fila_actual = min(fila_actual + 1, ultima)
+        pide = _ancho_que_pide
+
+        filas = self.filas_herramientas
+        for fila in filas:
+            while fila.count():
+                fila.takeAt(0)          # los controles siguen vivos
+        # (mínimo, máximo) de cada desplegable; el ancho exacto lo pone
+        # este reparto, que nunca lo aprieta hasta cortar lo elegido.
+        limites = {self.combo_filtro_motivo: (150, 240),
+                   self.combo_filtro_bloque: (135, 220)}
+
+        def natural(combo) -> int:
+            bajo, alto = limites.get(combo, (0, 16_777_215))
+            return min(alto, max(bajo, combo.sizeHint().width(),
+                                 combo.minimumSizeHint().width()))
+
+        def justo(combo) -> int:
+            bajo, _alto = limites.get(combo, (0, 0))
+            return min(natural(combo), _ancho_justo_desplegable(combo, bajo))
+        ancho_tabla = min(ancho, self.tabla.parentWidget().width())
+        # El sitio de verdad es el de la caja de las filas (la tarjeta menos
+        # sus márgenes y su borde); antes de verse, se estima.
+        disponible = ancho_tabla - 26
+        if self.caja_herramientas.isVisible():
+            disponible = min(disponible, self.caja_herramientas.width())
+        disponible = max(self.caja_herramientas.minimumWidth(), disponible)
+        limpiar = self.btn_limpiar_filtros
+        combos = [c for c in self._desplegables_filtro() if not oculto(c)]
+        escondidos = [c for c in self._desplegables_filtro() if oculto(c)]
+        anchos = {c: natural(c) for c in combos}
+        ancho_combos = (self.lbl_mostrar.width() + sum(
+            SEPARACION + anchos[c] for c in combos))
+        ancho_tipo = pide(self.caja_tipo)
+        # «Limpiar filtros» cuenta siempre con su nombre, se vea o no: así
+        # al filtrar no cambia nada de sitio (solo se encoge el buscador).
+        if limpiar.text() != "Limpiar filtros":
+            limpiar.setText("Limpiar filtros")
+        ancho_limpiar = SEPARACION + limpiar.sizeHint().width()
+        una_fila = (ancho_combos + SEPARACION_GRUPOS + ancho_tipo
+                    + SEPARACION_GRUPOS + ANCHO_MIN_BUSCADOR + ancho_limpiar)
+        if una_fila > disponible:
+            # Antes de bajar un grupo, «Limpiar filtros» se queda en su icono.
+            solo_icono = SEPARACION + ALTO_BOTON_ICONO
+            if una_fila - ancho_limpiar + solo_icono <= disponible:
+                limpiar.setText("")
+                una_fila = disponible
+        limpiar.setFixedWidth(ALTO_BOTON_ICONO if not limpiar.text()
+                              else limpiar.sizeHint().width())
+        # Nunca más alto que el buscador: al aparecer no mueve la fila.
+        limpiar.setFixedHeight(ALTO_CONTROL)
+
+        actual = 0
+        ultima = len(filas) - 1
+
+        self._medida_filtros = self._medida_desplegables()
+
+        def cola_de_filtros(fila):
+            fila.addWidget(self.caja_tipo)
+            fila.addSpacing(SEPARACION_GRUPOS - SEPARACION)
+            fila.addWidget(self.txt_buscar, 1)
+            fila.addWidget(limpiar)
+            fila.addStretch(0)
+
+        fila = filas[actual]
+        # Con el panel del lote los filtros se eligen allí: aquí quedan el
+        # buscador (y el de Aplifisa, que solo sale tras cuadrar).
+        en_panel = self._filtros_en_panel()
+        en_una = una_fila <= disponible or en_panel
+        grupos = [combos]
+        con_embudo = not en_panel
+        if not en_una and ancho_combos > disponible:
+            # No caben a su medida natural. Por este orden: se ajustan a lo
+            # que tienen elegido (la lista desplegada sigue a su ancho); se
+            # quita el embudo, que es solo un rótulo; y si ni así, se
+            # reparten a partes iguales (dos y dos, nunca uno descolgado).
+            def sobra(grupo, embudo: bool) -> int:
+                return disponible - (sum(anchos[c] for c in grupo)
+                                     + SEPARACION * (len(grupo) - 1)
+                                     + ((self.lbl_mostrar.width() + SEPARACION)
+                                        if embudo else 0))
+            naturales = dict(anchos)
+            anchos = {c: justo(c) for c in combos}
+            if sobra(combos, True) < 0:
+                con_embudo = False
+                for n in range(1, len(combos) + 1):
+                    por_fila = -(-len(combos) // n)
+                    grupos = [combos[i:i + por_fila]
+                              for i in range(0, len(combos), por_fila)]
+                    if all(sobra(g, False) >= 0 for g in grupos):
+                        break
+            for grupo in grupos:
+                # Lo que sobre en su fila, de vuelta a los que se ajustaron.
+                resto = sobra(grupo, con_embudo and grupo is grupos[0])
+                for combo in grupo:
+                    extra = max(0, min(resto, naturales[combo] - anchos[combo]))
+                    anchos[combo] += extra
+                    resto -= extra
+        for combo in combos:
+            if combo.minimumWidth() != anchos[combo] \
+                    or combo.maximumWidth() != anchos[combo]:
+                combo.setFixedWidth(anchos[combo])
+        if self.lbl_mostrar.isHidden() == con_embudo:
+            self.lbl_mostrar.setVisible(con_embudo)
+        fila.addWidget(self.lbl_mostrar)
+        if en_panel:
+            for control in combos + escondidos + [self.caja_tipo]:
+                fila.addWidget(control)
+            fila.addWidget(self.txt_buscar, 1)
+            fila.addWidget(limpiar)
+            fila.addStretch(0)
+        elif en_una:
+            for combo in combos + escondidos:
+                fila.addWidget(combo)
+            fila.addSpacing(SEPARACION_GRUPOS - SEPARACION)
+            cola_de_filtros(fila)
+        else:
+            for i, grupo in enumerate(grupos):
+                if i and actual < ultima:
+                    fila.addStretch(1)
+                    actual += 1
+                    fila = filas[actual]
+                for combo in grupo:
+                    fila.addWidget(combo)
+            for combo in escondidos:
+                fila.addWidget(combo)   # en su sitio, sin contar
+            fila.addStretch(1)
+            actual = min(actual + 1, ultima)
+            fila = filas[actual]
+            def cola() -> int:
+                return (ancho_tipo + SEPARACION_GRUPOS + ANCHO_MIN_BUSCADOR
+                        + SEPARACION + limpiar.width())
+            if cola() > disponible and limpiar.text():
+                # Antes de separar el tipo del buscador, «Limpiar filtros»
+                # se queda en su icono (y así tampoco se sale del panel
+                # cuando va solo con el buscador).
+                limpiar.setText("")
+                limpiar.setFixedWidth(ALTO_BOTON_ICONO)
+            if cola() > disponible and actual < ultima:
+                # Ni eso: el tipo en una fila y el buscador en la siguiente.
+                fila.addWidget(self.caja_tipo)
+                fila.addStretch(1)
+                actual += 1
+                fila = filas[actual]
+                fila.addWidget(self.txt_buscar, 1)
+                fila.addWidget(limpiar)
+                fila.addStretch(0)
+            else:
+                cola_de_filtros(fila)
+
+        # --- acciones ---
+        flujo, secundarias, quitan = self._acciones_tabla()
+        todas = flujo + secundarias + quitan
+        self._compactar_acciones(todas, disponible)
+
+        def cuenta(boton) -> bool:
+            return not oculto(boton) and (
+                boton is not self.btn_deshacer_borrado or boton.isEnabled())
+
+        total = sum(pide(b) for b in todas if cuenta(b)) + SEPARACION * max(
+            0, sum(1 for b in todas if cuenta(b)) - 1)
+        actual = min(actual + 1, ultima)
+        fila = filas[actual]
+        if total <= disponible:
+            for boton in flujo + secundarias:
+                fila.addWidget(boton)
+            fila.addStretch(1)
+            for boton in quitan:
+                fila.addWidget(boton)
+        else:
+            # Panel muy estrecho: las del flujo arriba y el resto debajo.
             usado = 0
-            for widget in grupo:
-                if widget is self.btn_deshacer_borrado and not widget.isEnabled():
+            for boton in todas:
+                if not cuenta(boton):
+                    fila.addWidget(boton)
                     continue
-                if oculto(widget):
-                    # En su sitio pero sin contar: no ocupa hasta que se vea.
-                    fila = self.filas_herramientas[fila_actual]
-                    fila.insertWidget(fila.count() - 1, widget)
-                    continue
-                maximo = widget.maximumWidth()
-                preferido = max(widget.minimumWidth(), widget.sizeHint().width())
-                if maximo < 16_777_215:
-                    preferido = min(preferido, maximo)
-                necesario = preferido + (8 if usado else 0)
-                if usado and usado + necesario > disponible and fila_actual < ultima:
-                    fila_actual += 1
-                    usado = 0
-                    necesario = preferido
-                fila = self.filas_herramientas[fila_actual]
-                fila.insertWidget(fila.count() - 1, widget)
+                necesario = pide(boton) + (SEPARACION if usado else 0)
+                if usado and usado + necesario > disponible and actual < ultima:
+                    fila.addStretch(1)
+                    actual += 1
+                    fila = filas[actual]
+                    usado, necesario = 0, pide(boton)
+                fila.addWidget(boton)
                 usado += necesario
+            fila.addStretch(1)
+
+    def _medida_desplegables(self) -> list:
+        """Lo que decide el ancho de cada desplegable de filtro: si cambia
+        (meses o motivos nuevos, otra opción elegida), se reparte otra vez."""
+        return [(c.sizeHint().width(), c.currentText(), c.isHidden())
+                for c in self._desplegables_filtro()]
+
+    def _activar_acciones_tabla(self, vacia: bool) -> None:
+        flujo, secundarias, quitan = self._acciones_tabla()
+        for boton in flujo + secundarias + quitan:
+            if boton is not self.btn_deshacer_borrado:
+                boton.setEnabled(not vacia)
+        if hasattr(self, "btn_correcta_siguiente"):
+            self.btn_correcta_siguiente.setEnabled(not vacia)
+
+    def _pintar_limpiar_filtros(self) -> None:
+        """«Limpiar filtros» solo se ve cuando hay algo filtrado."""
+        if not hasattr(self, "_timer_herramientas"):
+            return
+        hay = self._hay_filtro_activo()
+        self.panel_lote.poner_filtro(hay)
+        # Con el panel del lote, «Limpiar filtros» está arriba del panel.
+        hay = hay and not self._filtros_en_panel()
+        if self.btn_limpiar_filtros.isHidden() == hay:
+            self.btn_limpiar_filtros.setVisible(hay)
+        # Un desplegable ha cambiado de ancho (meses o motivos nuevos): se
+        # reparte otra vez, para que ninguno quede apretado ni cortado.
+        medida = self._medida_desplegables()
+        if medida != getattr(self, "_medida_filtros", medida):
+            self._timer_herramientas.start(0)
 
     def eventFilter(self, objeto, evento):
         if (objeto is getattr(self, "tabla_card", None)
@@ -1123,8 +1389,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _compactar_acciones(self, acciones, disponible: int) -> None:
         """Las acciones de la tabla, en una fila si se puede.
 
-        Primero con su nombre; si no caben, las de uso ocasional se quedan
-        con el icono; y si aún no, las dos de revisar se abrevian. El nombre
+        Primero con su nombre; si no caben, se abrevian las que tienen
+        nombre corto («Siguiente», «Revisada», «Total») y «Unir hojas» se
+        queda con su icono; y solo si aún no, las dos que quitan se quedan
+        con la papelera (dos papeleras iguales se confunden). El nombre
         completo sale siempre al pasar el ratón.
         """
         def ancho() -> int:
@@ -1139,7 +1407,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
 
         for paso in range(3):
             for boton, (nombre, corto, globo) in self._nombres_acciones.items():
-                abreviado = paso == 2 or (paso == 1 and not corto)
+                quita = boton in (self.btn_quitar_bloque, self.btn_eliminar)
+                abreviado = paso == 2 or (paso == 1 and not quita)
                 texto = corto if abreviado else nombre
                 if boton.text() != texto:
                     boton.setText(texto)
@@ -1263,6 +1532,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         return (("principal", self.split_principal),
                 ("revision", self.split_revision),
                 ("inferior", self.split_inferior),
+                ("centro", self.split_centro),
                 ("factura", self.split_factura))
 
     def _divisor_en_uso(self, nombre: str) -> bool:
@@ -1272,7 +1542,30 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             return self.split_revision.parent() is not None
         if nombre == "inferior":
             return self.split_inferior.parent() is not None
+        if nombre == "centro":
+            return self.split_centro.parent() is not None
         return True
+
+    def _divisor_totales_abajo(self):
+        """(nombre, divisor) del que tiene los totales debajo, a lo ancho;
+        (None, None) si van al lado."""
+        colocacion = self._distribucion.colocacion
+        if colocacion == distribucion.TOTALES_ABAJO:
+            return "principal", self.split_principal
+        if colocacion == distribucion.PANEL_LOTE:
+            return "centro", self.split_centro
+        return None, None
+
+    def _clave_alto_a_mano(self) -> str:
+        # La 4 sigue con la clave de antes.
+        if self._distribucion.clave == "cuadre":
+            return "alto_totales_a_mano"
+        return f"alto_totales_a_mano_{self._distribucion.clave}"
+
+    def _filtros_en_panel(self) -> bool:
+        """Si los filtros se eligen en «El lote de un vistazo»."""
+        return bool(getattr(getattr(self, "_distribucion", None),
+                            "panel_lote", False))
 
     def _clave_divisor(self, nombre: str) -> str:
         # La 4 sigue con las claves de antes.
@@ -1297,7 +1590,17 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         distribución, y la factura y los totales con su forma."""
         d = distribucion.buscar(clave)
         self._distribucion = d
+        self._alto_totales_a_mano = bool(ajustes.leer(self._clave_alto_a_mano(), False))
         self._colocar_piezas(d.colocacion)
+        # Con el panel del lote, los filtros se eligen en él: los
+        # desplegables y Todos/Gastos/Ingresos siguen ahí debajo (son los
+        # que filtran), pero no se ven.
+        for control in (self.combo_filtro_estado, self.combo_filtro_motivo,
+                        self.combo_filtro_mes, self.combo_filtro_bloque,
+                        self.caja_tipo):
+            control.setVisible(not d.panel_lote)
+        self._pintar_limpiar_filtros()
+        self._pintar_panel_lote()
         # La factura: la hoja arriba y lo leído debajo, o uno al lado del otro.
         self.split_factura.setOrientation(
             Qt.Vertical if d.factura_vertical else Qt.Horizontal)
@@ -1332,8 +1635,20 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         principal, revision = self.split_principal, self.split_revision
         inferior = self.split_inferior
         tabla, factura, totales = self.tabla_card, self.factura_card, self.totales_card
+        panel, centro = self.panel_lote, self.split_centro
         # Lo que no se usa se descuelga (sin borrarlo) para no dejar huecos.
-        if colocacion == distribucion.TABLA_ARRIBA:
+        if colocacion == distribucion.PANEL_LOTE:
+            centro.insertWidget(0, tabla)
+            centro.insertWidget(1, totales)
+            revision.insertWidget(0, panel)
+            revision.insertWidget(1, centro)
+            revision.insertWidget(2, factura)
+            principal.insertWidget(0, revision)
+            inferior.setParent(None)
+            panel.setVisible(True)
+            centro.setVisible(True)
+            estiramiento = {principal: (1,), revision: (0, 1, 1), centro: (1, 0)}
+        elif colocacion == distribucion.TABLA_ARRIBA:
             inferior.insertWidget(0, factura)
             inferior.insertWidget(1, totales)
             principal.insertWidget(0, tabla)
@@ -1352,6 +1667,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 principal.insertWidget(1, totales)
                 estiramiento = {principal: (1, 0), revision: (1, 1)}
             inferior.setParent(None)
+        if colocacion != distribucion.PANEL_LOTE:
+            panel.setParent(None)
+            centro.setParent(None)
         for split, factores in estiramiento.items():
             for i, factor in enumerate(factores):
                 split.setStretchFactor(i, factor)
@@ -1360,11 +1678,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         """Ese divisor, como venía en la distribución (olvida lo movido)."""
         if not self._divisor_en_uso(nombre):
             return
-        if nombre == "principal" \
-                and self._distribucion.colocacion == distribucion.TOTALES_ABAJO:
+        if nombre == self._divisor_totales_abajo()[0]:
             # Los totales vuelven a medir lo justo para sus filas.
             self._alto_totales_a_mano = False
-            ajustes.guardar("alto_totales_a_mano", False)
+            ajustes.guardar(self._clave_alto_a_mano(), False)
         ajustes.guardar(self._clave_divisor(nombre), None)
         self._poner_tamanos_distribucion(solo=nombre)
         self._guardar_divisores()
@@ -1388,9 +1705,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if not self._divisor_en_uso(nombre) or solo not in (None, nombre):
                 continue
             defecto = list(d.tamanos.get(nombre) or [600] * split.count())
-            if nombre == "principal" and d.colocacion == distribucion.TOTALES_ABAJO:
+            if nombre == self._divisor_totales_abajo()[0]:
                 # Los totales, lo justo para sus filas (salvo si se movió).
-                defecto = [620, 240]
+                defecto = list(d.tamanos.get(nombre) or [620, 240])
                 tamanos = (self._tamanos_divisor(self._clave_divisor(nombre), defecto)
                            if self._alto_totales_a_mano else defecto)
             else:
@@ -1404,6 +1721,23 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 escala = actual / sum(tamanos)
                 tamanos = [max(1, round(t * escala)) for t in tamanos]
             split.setSizes(tamanos)
+            # Una pieza que venía ancha pide todavía su mínimo de ancha
+            # (la factura, con «Lectura IA» y «¿De dónde sale?» enteros) y
+            # Qt no la deja en lo pedido; al estrecharse abrevia sus botones
+            # y ya cabe. Se abrevian y se pide otra vez: si no, el reparto
+            # dependía de cómo estuviera antes la pantalla (y con la letra
+            # de Windows no era el mismo al elegir la distribución que al
+            # volver a ella con doble clic).
+            for _ in range(3):
+                if actual <= 0 or split.sizes() == tamanos:
+                    break
+                self._distribuir_herramientas(self.width())
+                for i in range(split.count()):
+                    # (el mínimo nuevo no se sabe hasta recolocar la pieza)
+                    capa = split.widget(i).layout()
+                    if capa is not None:
+                        capa.activate()
+                split.setSizes(tamanos)
         self._encajar_totales()
 
     def _poner_totales_en_columna(self, en_columna: bool) -> None:
@@ -2421,24 +2755,25 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
 
     def _tras_ver_resumen(self) -> None:
         """Ya colocado todo: totales con alto para leerse."""
-        if self._distribucion.colocacion != distribucion.TOTALES_ABAJO:
+        divisor = self._divisor_totales_abajo()[1]
+        if divisor is None:
             return
         if not self._alto_totales_a_mano:
             self._encajar_totales()
             return
-        tamanos = self.split_principal.sizes()
+        tamanos = divisor.sizes()
         necesario = self.totales_card.sizeHint().height()
         if self.totales_card.isVisible() and len(tamanos) == 2 \
                 and tamanos[1] < min(necesario, 160):
             total = sum(tamanos)
-            self.split_principal.setSizes([max(200, total - necesario), necesario])
+            divisor.setSizes([max(200, total - necesario), necesario])
 
     def _divisor_totales_movido(self, *_):
         """Movido a mano: desde ahora manda el usuario (y se recuerda)."""
-        if (self._distribucion.colocacion == distribucion.TOTALES_ABAJO
+        if (self._divisor_totales_abajo()[1] is not None
                 and not self._alto_totales_a_mano):
             self._alto_totales_a_mano = True
-            ajustes.guardar("alto_totales_a_mano", True)
+            ajustes.guardar(self._clave_alto_a_mano(), True)
         self._timer_divisores.start()
 
     def _encajar_totales(self) -> None:
@@ -2460,11 +2795,12 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if (not hasattr(self, "split_principal")
                 or getattr(self, "_alto_totales_a_mano", True)
                 or getattr(self, "_distribucion", None) is None
-                or self._distribucion.colocacion != distribucion.TOTALES_ABAJO
+                or self._divisor_totales_abajo()[1] is None
                 or self.tabla_su_suma.vertical
                 or not self.totales_card.isVisible()):
             return
-        tamanos = self.split_principal.sizes()
+        divisor = self._divisor_totales_abajo()[1]
+        tamanos = divisor.sizes()
         total = sum(tamanos)
         if len(tamanos) != 2 or total <= 0:
             return
@@ -2486,7 +2822,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         alto = max(resto + self.tabla_totales.minimumHeight(),
                    min(resto + self.tabla_totales.maximumHeight(), int(total * 0.4)))
         if abs(alto - tamanos[1]) > 2:
-            self.split_principal.setSizes([total - alto, alto])
+            divisor.setSizes([total - alto, alto])
 
     def _ver_su_suma(self, visible: bool) -> None:
         """«Su suma a mano» se puede quitar si no se usa (se recuerda)."""
@@ -2552,6 +2888,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # los ocasionales a icono.
         self.lbl_cliente.parentWidget().layout().activate()
         self._actualizar_barra_responsiva(self.width())
+        self._pintar_panel_lote()
 
     def _actualizar_selector_periodo(self) -> None:
         """Propone trimestre/anual y conserva cualquier elección manual."""
@@ -2593,6 +2930,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         i = self.combo_filtro_bloque.findText(actual)
         self.combo_filtro_bloque.setCurrentIndex(max(0, i))
         self.combo_filtro_bloque.blockSignals(False)
+        self._pintar_panel_lote()
 
     def _quitar_bloque(self):
         nombre = self.combo_filtro_bloque.currentText()
@@ -3649,6 +3987,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         cuentas = motivos.recuento(por_fila)
         if actual and actual not in dict(cuentas):
             cuentas.append((actual, 0))
+        self._recuento_motivos = dict(cuentas)
         opciones = [(f"{n} · {titulo}", titulo) for titulo, n in cuentas]
         combo = self.combo_filtro_motivo
         ya = [(combo.itemText(i), combo.itemData(i))
@@ -3686,16 +4025,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "todos": "Proveedor o cliente, NIF, nº de factura o importe…",
         }[tipo])
         for fila in range(self.tabla.rowCount()):
-            estado = self.filas[fila].presentacion
-            visible = (
-                opcion == 0
-                or (opcion == 1 and estado == POR_REVISAR)
-                or (opcion == 2 and estado == CON_ERROR)
-                or (opcion == 3 and estado in {VERIFICADA, SIN_VERIFICAR,
-                                               REVISADA, CORREGIDA})
-                or (opcion == 4 and self._periodo_lote.es_trimestre
-                    and not self._periodo_lote.contiene(self.filas[fila]["factura"]))
-            )
+            visible = self._pasa_filtro_estado(fila, opcion)
             if tipo != "todos" and self._tipo_fila(fila) != tipo:
                 visible = False
             if visible and not en_el_mes(self.filas[fila].factura, mes):
@@ -3730,7 +4060,87 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 self.tabla.selectRow(primera)
             else:
                 self._limpiar_visor()
+        self._pintar_limpiar_filtros()
+        self._pintar_panel_lote()
         self._pintar_resumen()
+
+    def _pasa_filtro_estado(self, fila: int, opcion: int) -> bool:
+        """Si esa línea entra en la opción del desplegable de estado."""
+        estado = self.filas[fila].presentacion
+        return (
+            opcion == 0
+            or (opcion == 1 and estado == POR_REVISAR)
+            or (opcion == 2 and estado == CON_ERROR)
+            or (opcion == 3 and estado in {VERIFICADA, SIN_VERIFICAR,
+                                           REVISADA, CORREGIDA})
+            or (opcion == 4 and self._periodo_lote.es_trimestre
+                and not self._periodo_lote.contiene(self.filas[fila]["factura"]))
+        )
+
+    # ---------- distribución 6: «El lote de un vistazo» ----------
+    def _pintar_panel_lote(self) -> None:
+        """El panel, al día con la cinta, el progreso y los desplegables de
+        filtro (qué opciones hay, cuántas líneas tiene cada una en todo el
+        lote y cuál está elegida). Solo si se ve."""
+        if not self._filtros_en_panel() or not hasattr(self, "_periodo_lote") \
+                or len(self.filas) != self.tabla.rowCount():
+            return
+        panel = self.panel_lote
+        panel.poner_cliente(self.lbl_cliente.text(),
+                            f"Periodo: {self.combo_periodo.currentText()}")
+        panel.poner_progreso(
+            self.lbl_progreso.text(), self.lbl_faltan.text(),
+            bool(self.lbl_faltan.property("todas")), self.barra_progreso.value(),
+            self.barra_progreso.maximum(), self.lbl_progreso_detalle.text())
+        panel.poner_filtro(self._hay_filtro_activo())
+        filas = range(len(self.filas))
+
+        def opciones(combo, recuento, texto=None):
+            return [Opcion(texto(i) if texto else combo.itemText(i), recuento(i),
+                           i == combo.currentIndex(), i == 0)
+                    for i in range(combo.count())]
+
+        estado, motivo = self.combo_filtro_estado, self.combo_filtro_motivo
+        mes, bloque = self.combo_filtro_mes, self.combo_filtro_bloque
+        cuentas_motivo = getattr(self, "_recuento_motivos", {})
+        tipos = Counter(self._tipo_fila(f) for f in filas)
+        bloques = Counter(self.filas[f]["bloque"] for f in filas)
+        marcado = self.grupo_tipo.checkedButton()
+        secciones = [
+            ("estado", "Estado", opciones(
+                estado, lambda i: sum(self._pasa_filtro_estado(f, i) for f in filas))),
+            ("motivo", "Motivo", opciones(
+                motivo,
+                lambda i: (len(self.filas) if i == 0
+                           else cuentas_motivo.get(motivo.itemData(i), 0)),
+                # El recuento va en su columna: aquí, solo el motivo.
+                lambda i: motivo.itemText(i) if i == 0 else str(motivo.itemData(i)))),
+            ("tipo", "Tipo", [
+                Opcion(boton.text(),
+                       len(self.filas) if valor == "todos" else tipos[valor],
+                       boton is marcado, valor == "todos")
+                for valor, boton in self.botones_tipo.items()]),
+            ("mes", "Mes", opciones(
+                mes, lambda i: sum(en_el_mes(self.filas[f].factura, mes.itemData(i))
+                                   for f in filas))),
+            ("bloque", "Taco / bloque", opciones(
+                bloque, lambda i: (len(self.filas) if i == 0
+                                   else bloques[bloque.itemText(i)]))),
+        ]
+        panel.poner_secciones(secciones)
+
+    def _elegir_en_panel_lote(self, clave: str, indice: int) -> None:
+        """Una entrada pulsada en el panel: se elige esa misma opción en su
+        desplegable (o en Todos/Gastos/Ingresos), que es quien filtra."""
+        if clave == "tipo":
+            list(self.botones_tipo.values())[indice].click()
+            return
+        combo = {"estado": self.combo_filtro_estado,
+                 "motivo": self.combo_filtro_motivo,
+                 "mes": self.combo_filtro_mes,
+                 "bloque": self.combo_filtro_bloque}[clave]
+        if 0 <= indice < combo.count():
+            combo.setCurrentIndex(indice)
 
     def _hay_filtro_activo(self) -> bool:
         return bool(

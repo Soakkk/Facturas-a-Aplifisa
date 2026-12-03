@@ -77,10 +77,12 @@ def crear_cinta(v) -> None:
     def separador():
         linea = QFrame()
         linea.setObjectName("separadorCinta")
+        # La raya vertical clásica entre grupos (la dibuja Fusion).
         linea.setFrameShape(QFrame.VLine)
-        accesos.addSpacing(4)
+        linea.setFrameShadow(QFrame.Sunken)
+        accesos.addSpacing(6)
         accesos.addWidget(linea)
-        accesos.addSpacing(4)
+        accesos.addSpacing(6)
 
     # Botones ocultos que usan otras partes (y las pruebas) como gatillo.
     v.btn_revisar_gemini = QPushButton("Revisar Gemini", v)
@@ -145,5 +147,7 @@ def crear_cinta(v) -> None:
         "Exportar a Aplifisa", "export-large.svg", v._exportar_todo,
         "Exporta el lote completo, no solo el resultado de la búsqueda. "
         "(Ctrl+G)", nombre="cintaPrimaria")
+    # La acción final: un botón más de la cinta, apartado a la derecha; sin
+    # nada que exportar, apagado (letra e icono en gris).
     v.btn_gastos.setEnabled(False)
     v.btn_ventas = v.btn_gastos

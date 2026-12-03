@@ -16,12 +16,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
 
 INFO, EXITO, AVISO, ERROR = "info", "exito", "aviso", "error"
 
-_ESTILOS = {
-    INFO: ("#EAF3FC", "#326FA6", "#24384D"),
-    EXITO: ("#E4F1EA", "#19724E", "#154B35"),
-    AVISO: ("#FBEFDC", "#86500A", "#5C3907"),
-    ERROR: ("#F8E1E1", "#B43737", "#6E1F1F"),
-}
+TIPOS = (INFO, EXITO, AVISO, ERROR)
 
 
 def fuera_del_lote(accion: Callable) -> Callable:
@@ -42,8 +37,8 @@ class BandaAvisos(QFrame):
         super().__init__(parent)
         self.setObjectName("bandaAvisos")
         fila = QHBoxLayout(self)
-        fila.setContentsMargins(12, 6, 8, 6)
-        fila.setSpacing(10)
+        fila.setContentsMargins(12, 8, 8, 8)
+        fila.setSpacing(8)
         self.lbl = QLabel()
         self.lbl.setWordWrap(True)
         self.lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -54,6 +49,7 @@ class BandaAvisos(QFrame):
         fila.addWidget(self.btn_deshacer)
         self.btn_cerrar = QPushButton("✕")
         self.btn_cerrar.setObjectName("bandaCerrar")
+        self.btn_cerrar.setFlat(True)
         self.btn_cerrar.setToolTip("Cerrar el aviso")
         self.btn_cerrar.setFixedWidth(28)
         self.btn_cerrar.clicked.connect(self._quitar)
@@ -83,17 +79,12 @@ class BandaAvisos(QFrame):
         ofrecer otra acción («Seguir leyendo»). `del_lote`: habla del lote
         que hay cargado (su exportación, sus páginas sin leer) y se va con
         él al vaciarlo (ver `olvidar_deshacer`)."""
-        fondo, borde, tinta = _ESTILOS.get(tipo, _ESTILOS[INFO])
-        self.setStyleSheet(
-            f"QFrame#bandaAvisos {{ background: {fondo}; border: 1px solid {borde};"
-            f" border-left: 4px solid {borde}; border-radius: 4px; }}"
-            f"QFrame#bandaAvisos QLabel {{ color: {tinta}; font-weight: 600;"
-            f" background: transparent; border: none; }}"
-            f"QPushButton#bandaDeshacer {{ color: {borde}; font-weight: 700;"
-            f" background: white; border: 1px solid {borde}; padding: 3px 10px;"
-            f" border-radius: 3px; }}"
-            f"QPushButton#bandaCerrar {{ color: {tinta}; background: transparent;"
-            f" border: none; }}")
+        # El color de cada tipo está en el tema (estilo.py), por propiedad.
+        tipo = tipo if tipo in TIPOS else INFO
+        if self.property("tipo") != tipo:
+            self.setProperty("tipo", tipo)
+            self.style().unpolish(self)
+            self.style().polish(self)
         self.lbl.setText(texto)
         self.historial.append(texto)
         self._accion_deshacer = deshacer

@@ -100,11 +100,8 @@ class PanelFicha(QScrollArea):
         return lbl
 
     def _seccion(self, titulo: str) -> None:
-        lbl = self._etiqueta(
-            titulo.upper(),
-            f"color: {MUTED}; font-size: 10px; font-weight: 700; "
-            f"letter-spacing: 1px; padding-top: 6px; "
-            f"border-bottom: 1px solid {BORDER};")
+        # Su aspecto, en el tema (QLabel#fichaSeccion).
+        lbl = self._etiqueta(titulo.upper())
         lbl.setObjectName("fichaSeccion")
         self._capa.addWidget(lbl)
 
@@ -151,15 +148,12 @@ class PanelFicha(QScrollArea):
 
         editor.returnPressed.connect(cambiar)
         linea.addWidget(editor)
-        estilo = (f"QPushButton {{ color: {ACCENT}; background: white; border: "
-                  f"1px solid {ACCENT}; border-radius: 3px; padding: 1px 6px; "
-                  f"font-size: 11px; }}")
         cambiar_btn = QPushButton("Cambiar")
-        cambiar_btn.setStyleSheet(estilo)
+        cambiar_btn.setObjectName("fichaBoton")
         cambiar_btn.clicked.connect(cambiar)
         linea.addWidget(cambiar_btn)
         vaciar = QPushButton("Vaciar")
-        vaciar.setStyleSheet(estilo)
+        vaciar.setObjectName("fichaBoton")
         vaciar.setEnabled(bool(valor))
         vaciar.clicked.connect(
             lambda _c=False: self.fecha_operacion_cambiada.emit(fila, ""))
@@ -169,7 +163,7 @@ class PanelFicha(QScrollArea):
             # El año de la de operación no casa con el de la factura (un año
             # mal leído, o corregido a mano solo en «Fecha»): se propone.
             proponer = QPushButton(f"Poner {propuesta}")
-            proponer.setStyleSheet(estilo)
+            proponer.setObjectName("fichaBoton")
             proponer.setToolTip("La misma fecha de operación con el año que "
                                 "le toca según la fecha de la factura.")
             proponer.clicked.connect(
@@ -220,10 +214,6 @@ class PanelFicha(QScrollArea):
         for indice, disc in enumerate(d["discrepancias"]):
             caja = QFrame()
             caja.setObjectName("fichaDiscrepancia")
-            caja.setStyleSheet(
-                f"QFrame#fichaDiscrepancia {{ background: #FBEFDC; border: 1px "
-                f"solid {AMBAR}; border-radius: 4px; }} QLabel {{ border: none; "
-                f"background: transparent; }}")
             capa = QVBoxLayout(caja)
             capa.setContentsMargins(8, 6, 8, 6)
             capa.setSpacing(4)
@@ -243,10 +233,6 @@ class PanelFicha(QScrollArea):
                     rico=True), 1)
                 boton = QPushButton("Usar este" if lectura == 2 else "Es correcto")
                 boton.setObjectName("fichaBoton")
-                boton.setStyleSheet(
-                    f"QPushButton#fichaBoton {{ color: {ACCENT}; background: white;"
-                    f" border: 1px solid {ACCENT}; border-radius: 3px;"
-                    f" padding: 2px 8px; font-weight: 600; }}")
                 boton.setEnabled(lectura == 1 or disc.get("aplicable", True))
                 if lectura == 2 and not disc.get("aplicable", True):
                     boton.setToolTip("Este dato no se puede copiar solo: "

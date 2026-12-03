@@ -47,6 +47,11 @@ jobs:
       - name: Ejecutar pruebas
         env:
           QT_QPA_PLATFORM: offscreen
+          # Sin pantalla, Qt no encuentra las letras de Windows y mide cada
+          # carácter como un cuadrado: los anchos salían el doble de lo que
+          # ve el usuario. Con las de verdad (Segoe UI), las pruebas de
+          # geometría miden lo mismo que su pantalla.
+          QT_QPA_FONTDIR: C:\Windows\Fonts
         run: python -m pytest -q
       - name: Dónde se colgó (si se colgó)
         if: failure()

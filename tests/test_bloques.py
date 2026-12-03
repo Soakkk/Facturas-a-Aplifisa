@@ -233,7 +233,11 @@ def test_al_vaciar_el_lote_el_resumen_tambien_se_queda_a_cero(monkeypatch):
     assert v.alerta.isHidden()
     assert v.lbl_cliente.text() == "Pendiente de detectar"
     assert v._pixmap_documento.isNull()
-    assert "Arrastre aquí" in v.lbl_origen.text()
+    # Cada sitio dice una cosa: sin documento arriba y, en el hueco de la
+    # hoja, que se puede arrastrar (antes la misma frase salía dos veces).
+    from facturas_excel.ventana_comun import TEXTO_SIN_DOCUMENTO, TEXTO_VISOR_VACIO
+    assert v.lbl_origen.text() == TEXTO_SIN_DOCUMENTO
+    assert v.lbl_img.text() == TEXTO_VISOR_VACIO and "arrastrar aquí" in TEXTO_VISOR_VACIO
     assert not v.btn_cliente.isEnabled()
 
 
