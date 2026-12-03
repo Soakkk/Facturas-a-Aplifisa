@@ -521,3 +521,63 @@ def test_un_aviso_desconocido_con_cifras_o_nombres_va_a_otros_avisos(aviso):
     # Y el que no trae nada de eso conserva su principio como título.
     assert motivos.titulos("Aviso raro del proveedor «UNO SL»: 12,50 de más") \
         == ("Aviso raro del proveedor",)
+
+
+# =====================================================================
+# F15. Panel «Campaña»: lo cambiado se ve y se deshace
+# =====================================================================
+from facturas_excel import clientes
+
+
+def test_en_campana_el_ultimo_cambio_se_dice_y_se_puede_deshacer():
+    from facturas_excel.dialogo_campana import C_IRPF, DialogoCampana
+    campana._registro_de_prueba()
+    clientes.guardar_regimen_irpf(CLIENTE, clientes.OTRO)
+    d = DialogoCampana(hoy=date(2027, 1, 15))
+    assert not d.btn_deshacer.isVisibleTo(d)
+    irpf = d.tabla.cellWidget(0, C_IRPF)
+    irpf.setCurrentIndex(irpf.findData(clientes.DIRECTA))
+    assert d.lbl_cambio.text() == "Cambiado: ANA PRUEBA → Estimación directa"
+    assert d.btn_deshacer.isVisibleTo(d)
+    assert d.btn_deshacer.text() == "Deshacer el último"
+    assert clientes.regimen_irpf(CLIENTE) == clientes.DIRECTA
+
+    d.btn_deshacer.click()
+
+    assert clientes.regimen_irpf(CLIENTE) == clientes.OTRO
+    assert irpf.currentData() == clientes.OTRO
+    assert d.lbl_cambio.text() == "Deshecho: ANA PRUEBA vuelve a «Módulos u otro»."
+    assert not d.btn_deshacer.isVisibleTo(d)
+
+
+def test_en_campana_la_rueda_del_raton_no_cambia_un_regimen():
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from facturas_excel.dialogo_campana import C_IVA, DialogoCampana
+    campana._registro_de_prueba()
+    d = DialogoCampana(hoy=date(2027, 1, 15))
+    iva = d.tabla.cellWidget(0, C_IVA)
+    antes = iva.currentIndex()
+    for giro in (-120, 120):
+        evento = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0),
+                             QPoint(0, giro), Qt.NoButton, Qt.NoModifier,
+                             Qt.NoScrollPhase, False)
+        QApplication.sendEvent(iva, evento)
+    assert iva.currentIndex() == antes and not d.cambiados
+
+
+def test_en_campana_una_sociedad_con_recargo_guardado_ensena_lo_que_hay():
+    from facturas_excel.dialogo_campana import (
+        C_IVA, DialogoCampana, RECARGO_EN_SOCIEDAD)
+    campana._registro_de_prueba()
+    clientes.guardar_regimen_recargo(SOCIEDAD, clientes.TOTAL)
+    d = DialogoCampana(hoy=date(2027, 1, 15))
+    iva = d.tabla.cellWidget(2, C_IVA)
+    # Antes salía «Normal (con desglose)» con «recargo» guardado debajo.
+    assert iva.currentData() == clientes.regimen_recargo(SOCIEDAD) == clientes.TOTAL
+    assert iva.currentText() == RECARGO_EN_SOCIEDAD
+    assert "art. 148" in iva.toolTip()
+    # A las demás sociedades sigue sin ofrecérseles.
+    clientes.guardar_regimen_recargo(SOCIEDAD, clientes.DESGLOSE)
+    otra = DialogoCampana(hoy=date(2027, 1, 15))
+    assert otra.tabla.cellWidget(2, C_IVA).findData(clientes.TOTAL) < 0

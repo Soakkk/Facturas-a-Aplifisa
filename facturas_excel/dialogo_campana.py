@@ -17,7 +17,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QLabel, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
+    QVBoxLayout,
 )
 
 from . import campana, clientes, registro_facturas
@@ -34,6 +35,10 @@ OPCIONES_IVA = [("", SIN_CONTESTAR), (DESGLOSE, "Normal (con desglose)"),
                 (EXENTO, "Exento, sin deducir")]
 OPCIONES_IRPF = [("", SIN_CONTESTAR), (DIRECTA, "Estimación directa"),
                  (OTRO, "Módulos u otro")]
+# Una sociedad con «recargo» guardado (de una versión antigua, o por error):
+# se enseña lo que hay, diciendo que no vale, en vez de pintar «Normal» sin
+# que lo sea lo guardado.
+RECARGO_EN_SOCIEDAD = "Recargo (guardado: no vale en una sociedad)"
 GRIS = QColor("#8495A6")
 PIE = ("«Exportado» quiere decir que el Excel salió de este programa, no que "
        "esté importado en Aplifisa: eso se comprueba con «Cuadrar». Se "
@@ -89,6 +94,21 @@ class DialogoCampana(QDialog):
 
         self.lbl_resumen = QLabel()
         capa.addWidget(self.lbl_resumen)
+        # Lo último que se ha cambiado, a la vista y con su «Deshacer»: un
+        # desplegable tocado sin querer se guarda al momento, y entre 150
+        # clientes no se sabría cuál ha sido.
+        self._ultimo_cambio = None
+        fila_cambio = QHBoxLayout()
+        self.lbl_cambio = QLabel()
+        self.lbl_cambio.setWordWrap(True)
+        fila_cambio.addWidget(self.lbl_cambio, 1)
+        self.btn_deshacer = QPushButton("Deshacer el último")
+        self.btn_deshacer.setAutoDefault(False)
+        self.btn_deshacer.clicked.connect(self._deshacer_ultimo)
+        fila_cambio.addWidget(self.btn_deshacer)
+        capa.addLayout(fila_cambio)
+        self.lbl_cambio.setVisible(False)
+        self.btn_deshacer.setVisible(False)
         pie = QLabel(PIE)
         pie.setObjectName("textoSuave")
         pie.setWordWrap(True)
@@ -117,16 +137,29 @@ class DialogoCampana(QDialog):
             self.tabla.setItem(fila, C_INGRESOS, QTableWidgetItem())
             sociedad = not clientes.puede_estar_en_recargo(nif)
             iva = clientes.regimen_recargo(nif)
+            # A una sociedad no se le ofrece el recargo (art. 148 LIVA).
+            opciones = [o for o in OPCIONES_IVA
+                        if not (sociedad and o[0] == TOTAL)]
             if sociedad and iva == TOTAL:
-                iva = DESGLOSE     # una sociedad no puede estar en recargo
-            self.tabla.setCellWidget(fila, C_IVA, self._combo(
-                # A una sociedad no se le ofrece el recargo (art. 148 LIVA).
-                [o for o in OPCIONES_IVA if not (sociedad and o[0] == TOTAL)],
-                iva, lambda valor, nif=nif: self._guardar_iva(nif, valor)))
+                # Pero si es lo que tiene guardado, se enseña (antes salía
+                # «Normal» con «recargo» guardado debajo).
+                opciones.append((TOTAL, RECARGO_EN_SOCIEDAD))
+            combo = self._combo(
+                opciones, iva, lambda valor, anterior, combo, nif=nif,
+                nombre=nombre: self._guardar("iva", nif, nombre, valor,
+                                             anterior, combo))
+            if sociedad and iva == TOTAL:
+                combo.setToolTip(
+                    "Tiene guardado «recargo de equivalencia», que una "
+                    "sociedad no puede tener (art. 148 de la Ley del IVA): el "
+                    "programa la trata como normal, con desglose. Elija su "
+                    "régimen para dejarlo bien guardado.")
+            self.tabla.setCellWidget(fila, C_IVA, combo)
             if clientes.puede_tributar_irpf(nif):
                 self.tabla.setCellWidget(fila, C_IRPF, self._combo(
                     OPCIONES_IRPF, clientes.regimen_irpf(nif),
-                    lambda valor, nif=nif: self._guardar_irpf(nif, valor)))
+                    lambda valor, anterior, combo, nif=nif, nombre=nombre:
+                    self._guardar("irpf", nif, nombre, valor, anterior, combo)))
             else:
                 # Una sociedad no tributa por el IRPF: nada que elegir.
                 celda = QTableWidgetItem("—")
@@ -142,19 +175,49 @@ class DialogoCampana(QDialog):
         for valor, texto in opciones:
             combo.addItem(texto, valor)
         combo.setCurrentIndex(max(0, combo.findData(actual or "")))
-        combo.currentIndexChanged.connect(
-            lambda _i, c=combo: al_cambiar(c.currentData() or ""))
+        combo.setProperty("valorAnterior", combo.currentData() or "")
+
+        def cambiado(_i, c=combo):
+            anterior = c.property("valorAnterior") or ""
+            c.setProperty("valorAnterior", c.currentData() or "")
+            al_cambiar(c.currentData() or "", anterior, c)
+        combo.currentIndexChanged.connect(cambiado)
         return combo
 
-    def _guardar_iva(self, nif: str, regimen: str) -> None:
-        clientes.guardar_regimen_recargo(nif, regimen)
+    def _guardar(self, cual: str, nif: str, nombre: str, regimen: str,
+                 anterior: str, combo, deshecho: bool = False) -> None:
+        """Guarda el régimen elegido (`cual`: «iva» o «irpf») y lo dice."""
+        if cual == "iva":
+            clientes.guardar_regimen_recargo(nif, regimen)
+        else:
+            clientes.guardar_regimen_irpf(nif, regimen)
         self.cambiados.add(nif)
         self._pintar_resumen()
+        quien = nombre or nif
+        if deshecho:
+            self._ultimo_cambio = None
+            self.lbl_cambio.setText(
+                f"Deshecho: {quien} vuelve a «{combo.currentText()}».")
+        else:
+            self._ultimo_cambio = (cual, nif, nombre, anterior, combo)
+            self.lbl_cambio.setText(
+                f"Cambiado: {quien} → {combo.currentText()}")
+        self.lbl_cambio.setVisible(True)
+        self.btn_deshacer.setVisible(not deshecho)
 
-    def _guardar_irpf(self, nif: str, regimen: str) -> None:
-        clientes.guardar_regimen_irpf(nif, regimen)
-        self.cambiados.add(nif)
-        self._pintar_resumen()
+    def _deshacer_ultimo(self) -> None:
+        """Deja el último régimen cambiado como estaba (también guardado)."""
+        if not self._ultimo_cambio:
+            return
+        cual, nif, nombre, anterior, combo = self._ultimo_cambio
+        indice = combo.findData(anterior)
+        if indice < 0:
+            return
+        combo.blockSignals(True)
+        combo.setCurrentIndex(indice)
+        combo.setProperty("valorAnterior", anterior)
+        combo.blockSignals(False)
+        self._guardar(cual, nif, nombre, anterior, "", combo, deshecho=True)
 
     # ------------------------------------------------- lo exportado
     def _pintar_exportado(self) -> None:
