@@ -68,15 +68,12 @@ class ArchivoMixin:
         self._hilo_escaneo.start()
 
     def _tipo_del_siguiente_taco(self) -> str:
-        """Lo que se propone al escanear: lo contrario del último taco
-        escaneado de este lote (tras los gastos de un cliente vienen sus
-        ingresos). Con el lote vacío, gastos."""
-        declarados = [b.get("tipo_declarado", "") for b in self._bloques]
-        # Y lo escaneado que aún espera turno o se está leyendo.
-        declarados += [e.get("tipo_declarado", "")
-                       for e in self._elementos_de_la_cola()]
-        ultimo = next((t for t in reversed(declarados) if t), "")
-        return "ingresos" if ultimo == "gastos" else "gastos"
+        """Lo que se propone al escanear: siempre gastos, como antes de la
+        1.27. Alternar (tras un taco de gastos, proponer ingresos) fallaba
+        en cuanto un cliente traía dos tacos de gastos seguidos, que es lo
+        corriente, y el taco quedaba declarado al revés sin que nadie lo
+        hubiera elegido."""
+        return "gastos"
 
     # ---------- archivo: recoger sueltos y expedientes ----------
 

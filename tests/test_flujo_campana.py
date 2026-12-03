@@ -247,12 +247,14 @@ def test_el_aviso_del_taco_al_reves_espera_si_la_banda_esta_ocupada():
     assert v.banda.isHidden()
 
 
-def test_escanear_propone_lo_contrario_del_ultimo_taco_del_lote():
+def test_escanear_propone_siempre_gastos_sin_alternar():
     from facturas_excel.dialogo_escaneo import DialogoEscaneo
     v = _ventana([_factura("G-1")])
     assert v._tipo_del_siguiente_taco() == "gastos"       # nada escaneado
+    # Dos tacos de gastos seguidos son lo corriente: no se propone
+    # «ingresos» por haber escaneado antes uno de gastos.
     v._bloques[0]["tipo_declarado"] = "gastos"
-    assert v._tipo_del_siguiente_taco() == "ingresos"
+    assert v._tipo_del_siguiente_taco() == "gastos"
     v._bloques.append({"nombre": "b2", "cliente": "CLIENTE PRUEBA",
                        "nif": CLIENTE, "tipo_declarado": "ingresos",
                        "procesadas": []})
