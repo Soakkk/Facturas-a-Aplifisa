@@ -581,3 +581,23 @@ def test_en_campana_una_sociedad_con_recargo_guardado_ensena_lo_que_hay():
     clientes.guardar_regimen_recargo(SOCIEDAD, clientes.DESGLOSE)
     otra = DialogoCampana(hoy=date(2027, 1, 15))
     assert otra.tabla.cellWidget(2, C_IVA).findData(clientes.TOTAL) < 0
+
+
+# =====================================================================
+# F16. El periodo del nombre del Excel dice los trimestres que lleva
+# =====================================================================
+def test_la_etiqueta_del_periodo_no_dice_trimestres_que_no_lleva():
+    from facturas_excel import archivo
+    from facturas_excel.recoger import _RE_EXCEL
+    assert archivo.etiqueta_periodo(2026, [1, 4]) == "1T+4T-2026"   # no «2026»
+    assert archivo.etiqueta_periodo(2026, [1, 3]) == "1T+3T-2026"   # no «1T-3T»
+    assert archivo.etiqueta_periodo(2026, [4, 2, 1]) == "1T+2T+4T-2026"
+    assert archivo.etiqueta_periodo(2026, [2, 3]) == "2T-3T-2026"
+    assert archivo.etiqueta_periodo(2026, [1, 2, 3]) == "1T-3T-2026"
+    assert archivo.etiqueta_periodo(2026, [1, 2, 3, 4]) == "2026"
+    assert archivo.etiqueta_periodo(2026, [3]) == "3T-2026"
+    # «Recoger sueltos» lo reconoce igual.
+    for nombre in ("GASTOS_1T+4T-2026_TALLERES PRUEBA SL.xlsx",
+                   "INGRESOS_1T+2T+4T-2026_TALLERES PRUEBA SL_2.xlsx",
+                   "GASTOS_1T-3T-2026_TALLERES PRUEBA SL.xlsx"):
+        assert _RE_EXCEL.match(nombre).group(2) == "TALLERES PRUEBA SL", nombre

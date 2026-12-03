@@ -46,9 +46,10 @@ _RE_NIF = re.compile(
     r"|[XYZ][\s.-]?\d{7}[\s.-]?[A-Z])(?![A-Z0-9])")
 _RE_FECHA = re.compile(r"(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)")
 # Con el periodo delante del cliente («GASTOS_4T-2026_<cliente>.xlsx»,
-# «…_1T-3T-2026_…», «…_2026_…») o sin él, como hasta la 1.26.4.
+# «…_1T-3T-2026_…», «…_1T+4T-2026_…», «…_2026_…») o sin él, como hasta la
+# 1.26.4.
 _RE_EXCEL = re.compile(
-    r"^(GASTOS|INGRESOS)_(?:(?:[1-4]T-){0,2}\d{4}_)?(.+?)(?:_\d+)?\.xlsx$",
+    r"^(GASTOS|INGRESOS)_(?:(?:[1-4]T[-+]){0,4}\d{4}_)?(.+?)(?:_\d+)?\.xlsx$",
     re.IGNORECASE)
 
 
