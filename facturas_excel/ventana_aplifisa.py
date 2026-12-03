@@ -31,6 +31,7 @@ from facturas_excel.config_columnas import leer_config
 from facturas_excel.exportar import (
     exportar_excel, ordenar_para_exportar, totales_del_excel, verificar_excel,
 )
+from facturas_excel.lote import huella_exportacion
 from facturas_excel.procesar import aprender_nifs_exportados
 from facturas_excel.registro import contrastar_listado, leer_registro
 from facturas_excel.resumen import eur
@@ -600,6 +601,9 @@ class AplifisaMixin:
         except Exception as error:
             # Antes un fallo aquí no avisaba de nada: «no genera el Excel».
             registro_errores.apuntar(traceback.format_exc())
+            # Una exportación que se queda a medias no deja el lote «cerrado»
+            # por lo que saliera bien antes: «Siguiente cliente» pregunta.
+            self._archivo_al_dia = False
             sobrantes = self._retirar_excel_fallidos(nuevos, borrar=True)
             if isinstance(error, OSError):
                 causa = (f"No se pudo guardar «{nombre}» en el Escritorio:\n"
@@ -618,6 +622,7 @@ class AplifisaMixin:
             # Que no parezca un Excel exportado: ni se importa por error, ni
             # el siguiente sale como «_2» dejando este con el nombre bueno,
             # ni «Recoger sueltos» lo archiva como si lo fuera.
+            self._archivo_al_dia = False
             apartados = self._retirar_excel_fallidos(nuevos, borrar=False)
             QMessageBox.critical(
                 self, "El archivo NO coincide con la pantalla",
@@ -668,6 +673,7 @@ class AplifisaMixin:
                 for propia, ruta in numerados)
             + (f"\nDuplicadas, no exportadas: {len(excluidas)} línea(s)."
                if excluidas else "")
+            + self._texto_fuera_de_otro_anio()
             + sin_apuntar + fallo)
         botones = self._botones_de_exportacion(rutas_por_tipo)
         # El Excel está listo: se dice ya. El archivo del cliente (un PDF por
@@ -675,11 +681,22 @@ class AplifisaMixin:
         # en un hilo aparte, y al acabar este mismo aviso se completa con lo
         # archivado (como cuando se hacía todo seguido).
         self._archivo_al_dia = False
+        dentro = {id(f) for facturas in exportadas.values() for f in facturas}
+        repetidas = getattr(self, "_duplicados", {}) or {}
+        if all(id(fila.factura) in dentro or r in repetidas
+               for r, fila in enumerate(self.filas)):
+            # Ha vuelto a salir el lote entero: lo que quedara mal archivado
+            # de una exportación anterior se archiva ahora otra vez.
+            self._archivo_con_problemas = False
         self._avisar(aviso, EXITO, segundos=0, del_lote=True, botones=botones)
 
         def al_terminar(texto_archivo: str, problemas: bool) -> None:
-            # Con el archivo al día, «Siguiente cliente» ya no pregunta.
-            self._archivo_al_dia = not problemas
+            # Con el archivo al día, «Siguiente cliente» ya no pregunta. Pero
+            # al día de TODO el lote: si una exportación anterior de este
+            # mismo lote dejó algo sin archivar, esta no lo arregla.
+            self._archivo_con_problemas = bool(
+                getattr(self, "_archivo_con_problemas", False) or problemas)
+            self._archivo_al_dia = not self._archivo_con_problemas
             self._avisar_archivo(aviso, texto_archivo, problemas, botones)
         try:
             # Los duplicados no van al Excel ni tienen PDF propio: su original sí.
@@ -687,6 +704,7 @@ class AplifisaMixin:
                                        al_terminar=al_terminar)
         except Exception as error:
             registro_errores.apuntar(traceback.format_exc())
+            self._archivo_con_problemas = True
             self._avisar(aviso + texto_fallo_archivo(error), EXITO, segundos=0,
                          del_lote=True, botones=botones)
 
@@ -802,8 +820,10 @@ class AplifisaMixin:
             if id(fila.factura) in dentro:
                 # También sus líneas originales («por el total»): la línea a
                 # la vista se rehace desde ellas.
+                huella = huella_exportacion(fila.factura, fila.tipo)
                 for f in (fila.factura, *fila.fuentes):
                     f.exportada_en_lote = marca
+                    f.huella_exportada = huella
 
     @staticmethod
     def _retirar_excel_fallidos(rutas, borrar: bool) -> str:

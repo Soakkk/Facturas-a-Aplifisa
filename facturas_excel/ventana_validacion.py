@@ -491,6 +491,15 @@ class ValidacionMixin:
         if not filas:
             return
         otras = self._facturas_de_otro_anio()
+        # Qué factura es cada línea, para la lista (una vez por factura).
+        datos, vistas = {}, set()
+        for r in sorted(filas):
+            f = self.filas[r].factura
+            clave = self._clave_factura_para_ejercicio(f, r)
+            if clave not in vistas:
+                vistas.add(clave)
+                datos[r] = (fecha_de(f.fecha).year, f.num_factura or "sin nº",
+                            f.nombre or "sin nombre", f.fecha)
         self._guardar_muestra_revision()
         self._invalidar_contraste_registro()
         self._ultimo_borrado = []
@@ -507,6 +516,14 @@ class ValidacionMixin:
         finally:
             self.tabla.blockSignals(bloqueadas)
         self._ultimo_borrado.reverse()
+        # La lista no vive solo en el aviso (que se cierra o lo tapa otro):
+        # se recuerda con el lote, se repite al exportar y al vaciar, y se
+        # pueden recuperar aunque después se elimine otra fila.
+        self._fuera_de_otro_anio = [
+            *getattr(self, "_fuera_de_otro_anio", []),
+            *({**borrada, "dato": datos.get(borrada["posicion"])}
+              for borrada in self._ultimo_borrado)]
+        self._pintar_recuperar_otro_anio()
         self.btn_deshacer_borrado.setEnabled(True)
         self.btn_deshacer_borrado.setVisible(True)
         self._distribuir_herramientas(self.width())
@@ -522,8 +539,65 @@ class ValidacionMixin:
                  + (f"; y {n - 6} más" if n > 6 else "") + ".")
         self.lbl_estado.setText(texto)
         # Fijo hasta cerrarlo: es la lista de lo que queda por pasar.
-        self._avisar(texto, AVISO, deshacer=self._deshacer_borrado, segundos=0,
-                     del_lote=True)
+        self._avisar(texto, AVISO, deshacer=self._recuperar_otro_anio,
+                     segundos=0, del_lote=True)
+
+    def _pintar_recuperar_otro_anio(self) -> None:
+        """«Lote → Recuperar las de otro año», solo mientras las haya."""
+        accion = getattr(self, "act_recuperar_otro_anio", None)
+        if accion is not None:
+            n = sum(1 for x in getattr(self, "_fuera_de_otro_anio", [])
+                    if x.get("dato"))
+            accion.setEnabled(bool(n))
+            accion.setText(f"Recuperar las de otro año ({n})" if n
+                           else "Recuperar las de otro año")
+
+    def _texto_fuera_de_otro_anio(self, fuera=None) -> str:
+        """«Quedan fuera 2 de 2027 para su trimestre: nº · proveedor ·
+        fecha…» (vacío si no se dejó ninguna fuera)."""
+        if fuera is None:
+            fuera = getattr(self, "_fuera_de_otro_anio", [])
+        datos = [x["dato"] for x in fuera if x.get("dato")]
+        if not datos:
+            return ""
+        n = len(datos)
+        anios = " y ".join(str(a) for a in sorted({d[0] for d in datos}))
+        return (f"\nQuedan fuera {n} de {anios} para su trimestre: "
+                + "; ".join(f"{numero} · {nombre} · {fecha}"
+                            for _a, numero, nombre, fecha in datos[:6])
+                + (f"; y {n - 6} más" if n > 6 else "")
+                + " (se recuperan en Lote → Recuperar las de otro año)")
+
+    def _recuperar_otro_anio(self) -> None:
+        """Devuelve al lote las facturas de otro año que se dejaron fuera,
+        aunque después se haya eliminado (o deshecho) otra cosa."""
+        fuera = getattr(self, "_fuera_de_otro_anio", [])
+        if not fuera:
+            return
+        self._invalidar_contraste_registro()
+        for x in sorted(fuera, key=lambda x: x["posicion"]):
+            registro = x["registro"]
+            for fuente in registro.get("fuentes", [registro["factura"]]):
+                fuente.eliminada = False
+            self._insertar_fila(registro, min(x["posicion"], len(self.filas)))
+        vuelven = {id(x["registro"]) for x in fuera}
+        self._fuera_de_otro_anio = []
+        # El «Deshacer» del botón no las vuelve a poner otra vez.
+        self._ultimo_borrado = [b for b in self._ultimo_borrado
+                                if id(b["registro"]) not in vuelven]
+        if not self._ultimo_borrado:
+            self.btn_deshacer_borrado.setEnabled(False)
+            self.btn_deshacer_borrado.setVisible(False)
+        self._pintar_recuperar_otro_anio()
+        self._distribuir_herramientas(self.width())
+        self._revalidar_todo()
+        self._aplicar_filtro()
+        n = sum(1 for x in fuera if x.get("dato"))
+        texto = (f"{n} factura{'s' if n != 1 else ''} de otro año "
+                 f"recuperada{'s' if n != 1 else ''}: vuelve"
+                 f"{'n' if n != 1 else ''} al lote.")
+        self.lbl_estado.setText(texto)
+        self._avisar(texto, EXITO)
 
     def _rectificada_fuera_del_lote(self, f: Factura, tipo: str,
                                     facturas) -> str:

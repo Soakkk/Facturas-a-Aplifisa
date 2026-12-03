@@ -8,6 +8,7 @@ plano -> autodetecta el cliente -> tabla de revision con miniatura y semaforo
 from __future__ import annotations
 
 import argparse
+import copy
 import gc
 import os
 import sys
@@ -68,7 +69,7 @@ from facturas_excel.procesar import (
 )
 from facturas_excel.lote import (
     CON_ERROR, CORREGIDA, PENDIENTES, POR_REVISAR, REVISADA, SIN_VERIFICAR,
-    VERIFICADA, Fila,
+    VERIFICADA, Fila, cambiada_tras_exportar,
     filas_de_bloques, ordenar as ordenar_filas,
 )
 # Las columnas, los estados y el Worker se siguen importando desde aquí en
@@ -136,6 +137,12 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Cada uno: dict(nombre, procesadas, cliente, nif)
         self._bloques = []
         self._ultimo_borrado = []
+        # Las de otro año que se dejaron fuera del lote (para su trimestre):
+        # se recuerdan mientras dure el lote, también en la sesión guardada.
+        self._fuera_de_otro_anio = []
+        self._archivo_al_dia = False
+        self._archivo_con_problemas = False
+        self._ejercicio_elegido = None
         self._duplicados = {}
         self._ejercicio_lote = None
         self._periodo_lote = PeriodoLote()
@@ -1586,6 +1593,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.accion_exportar = lote.addAction(
             "Exportar a Aplifisa\tCtrl+G", self._exportar_todo)
         lote.addSeparator()
+        self.act_recuperar_otro_anio = lote.addAction(
+            "Recuperar las de otro año", self._recuperar_otro_anio)
+        self.act_recuperar_otro_anio.setEnabled(False)
         lote.addAction("Siguiente cliente\tCtrl+Shift+N", self._siguiente_cliente)
         lote.addAction("Vaciar todo…\tCtrl+Shift+Supr",
                        lambda: self._vaciar_todo())
@@ -2020,6 +2030,13 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "regimen_recargo": self.combo_recargo.currentData(),
             "periodo_modo": getattr(self, "_periodo_manual_valor", "auto"),
             "ejercicio_elegido": getattr(self, "_ejercicio_elegido", None),
+            "fuera_de_otro_anio": [
+                {"png": x["registro"].png, "factura": x["registro"].factura,
+                 "aviso": x["registro"].aviso or "",
+                 "bloque": x["registro"].bloque or "",
+                 "fuentes": x["registro"].fuentes, "tipo": x["tipo"],
+                 "posicion": x["posicion"], "dato": x["dato"]}
+                for x in getattr(self, "_fuera_de_otro_anio", [])],
             "localizaciones": {clave: localizar.a_guardar(cajas) for clave, cajas
                                in self._localizaciones.items()},
             "su_suma": self.tabla_su_suma.valores(),
@@ -2079,6 +2096,16 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._cliente_nombre = datos.get("cliente_nombre", "")
             self._periodo_manual_valor = datos.get("periodo_modo", "auto")
             self._ejercicio_elegido = datos.get("ejercicio_elegido")
+            # Las de otro año que se dejaron fuera: siguen recuperables.
+            self._fuera_de_otro_anio = [
+                {"registro": self._fila_guardada(
+                    convertir(x.get("png")), x["factura"], x["tipo"],
+                    x["factura"].concepto, x["factura"].subclave,
+                    x.get("aviso", ""), x.get("bloque", ""), x.get("fuentes")),
+                 "tipo": x["tipo"], "posicion": x.get("posicion", 0),
+                 "dato": x.get("dato")}
+                for x in datos.get("fuera_de_otro_anio") or []]
+            self._pintar_recuperar_otro_anio()
             self._localizaciones = {
                 clave: localizar.de_guardado(cajas)
                 for clave, cajas in (datos.get("localizaciones") or {}).items()}
@@ -2552,6 +2579,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         quitados = [(i, b) for i, b in enumerate(self._bloques)
                     if b["nombre"] == nombre]
         self._bloques = [b for b in self._bloques if b["nombre"] != nombre]
+        fuera_antes = list(getattr(self, "_fuera_de_otro_anio", []))
+        self._fuera_de_otro_anio = [x for x in fuera_antes
+                                    if x["registro"].bloque != nombre]
+        self._pintar_recuperar_otro_anio()
         self._ultimo_borrado = []
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)
@@ -2567,6 +2598,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         def deshacer():
             for indice, bloque in quitados:
                 self._bloques.insert(min(indice, len(self._bloques)), bloque)
+            self._fuera_de_otro_anio = fuera_antes
+            self._pintar_recuperar_otro_anio()
             self._actualizar_combo_bloques()
             self._rellenar_tabla()
             self._revalidar_todo()
@@ -2586,9 +2619,50 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             return False
         if self._bloques_por_leer() or self._cola_guardada or self._fallidos_cola:
             return False
+        if self._por_perder_tras_exportar():
+            return False
         repetidas = getattr(self, "_duplicados", {}) or {}
         return all(fila.exportada_aqui or r in repetidas
                    for r, fila in enumerate(self.filas))
+
+    def _por_perder_tras_exportar(self, bloques=None) -> list[str]:
+        """Lo que se perdería al vaciar aunque todas las líneas consten como
+        exportadas: las corregidas DESPUÉS de exportar (el Excel lleva lo de
+        antes), las quitadas del lote sin haber salido y las de otro año que
+        se dejaron fuera. Una frase por cada cosa (vacío: nada). `bloques`:
+        solo lo de esos bloques (por su nombre)."""
+        def dentro(bloque) -> bool:
+            return bloques is None or bloque in bloques
+        partes = []
+        cambiadas = sum(1 for fila in self.filas if dentro(fila.bloque)
+                        and fila.exportada_aqui and cambiada_tras_exportar(fila))
+        if cambiadas:
+            partes.append(
+                f"hay {cambiadas} línea{'s' if cambiadas != 1 else ''} "
+                f"cambiada{'s' if cambiadas != 1 else ''} después de exportar "
+                "(el Excel lleva lo de antes)")
+        fuera = [x for x in getattr(self, "_fuera_de_otro_anio", [])
+                 if dentro(x["registro"].bloque)]
+        de_fuera = {id(f) for x in fuera for f in x["registro"].fuentes}
+        quitadas = {}
+        for bloque in self._bloques:
+            if dentro(bloque["nombre"]):
+                for _png, pr in bloque.get("procesadas") or []:
+                    for f in pr.facturas:
+                        quitadas[id(f)] = f
+        for borrada in self._ultimo_borrado:
+            if dentro(borrada["registro"].bloque):
+                for f in borrada["registro"].fuentes:
+                    quitadas[id(f)] = f
+        n = sum(1 for clave, f in quitadas.items()
+                if getattr(f, "eliminada", False) and clave not in de_fuera
+                and not getattr(f, "exportada_en_lote", ""))
+        if n:
+            partes.append(f"hay {n} línea{'s' if n != 1 else ''} "
+                          f"quitada{'s' if n != 1 else ''} sin exportar")
+        if fuera:
+            partes.append(self._texto_fuera_de_otro_anio(fuera).strip())
+        return partes
 
     def _siguiente_cliente(self) -> None:
         """Vacía el lote para empezar con otro cliente. Con todo exportado y
@@ -2611,6 +2685,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         repetidas = getattr(self, "_duplicados", {}) or {}
         filas = [(r, fila) for r, fila in enumerate(self.filas)
                  if fila.bloque in de_otros]
+        if self._por_perder_tras_exportar(de_otros):
+            return False
         return bool(filas) and all(fila.exportada_aqui or r in repetidas
                                    for r, fila in filas)
 
@@ -2620,11 +2696,17 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         antes). Si ya no lo están, no quita nada."""
         self._esperar_archivo()
         if not self._otros_clientes_exportados(nif):
-            self._avisar("Lo del cliente anterior ya no está todo exportado: "
-                         "no se ha quitado nada. Expórtelo o quite su bloque "
-                         "con «Quitar bloque».", AVISO, segundos=0, del_lote=True)
+            de_otros = {b["nombre"] for b in self._bloques
+                        if b.get("nif") != nif}
+            motivos_ = self._por_perder_tras_exportar(de_otros)
+            self._avisar("Lo del cliente anterior ya no está todo exportado"
+                         + (" (" + "; ".join(motivos_) + ")" if motivos_ else "")
+                         + ": no se ha quitado nada. Expórtelo o quite su "
+                         "bloque con «Quitar bloque».", AVISO, segundos=0,
+                         del_lote=True)
             return
         antes = list(self._bloques)
+        estado_antes = self._estado_de_lote()
         self._bloques = [b for b in self._bloques if b.get("nif") == nif]
         nombre = next((b.get("cliente") for b in self._bloques
                        if b.get("cliente")), "") or nif
@@ -2646,12 +2728,52 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
 
         def deshacer():
             self._bloques = antes
+            for clave, valor in estado_antes.items():
+                setattr(self, clave, valor)
+            self._pintar_recuperar_otro_anio()
             poner("Recuperados los bloques del cliente anterior.", INFO)
+        # Lo que se decidió para el lote del cliente anterior (el periodo
+        # puesto a mano, el ejercicio elegido…) no vale para este: como al
+        # vaciar. Si este cliente ya se eligió al llegar su bloque, se queda.
+        self._reiniciar_estado_de_lote(
+            cliente_elegido=nif if getattr(
+                self, "_cliente_elegido_lote", "") == nif else "")
+        quedan = {b["nombre"] for b in self._bloques}
+        self._fuera_de_otro_anio = [
+            x for x in estado_antes["_fuera_de_otro_anio"] or []
+            if x["registro"].bloque in quedan]
+        self._pintar_recuperar_otro_anio()
         # El cliente del lote es ya el del bloque nuevo (lo puso su lectura).
         self._cliente_nif, self._cliente_nombre = nif, nombre
         poner(f"Lote nuevo con {nombre}: lo del cliente anterior, ya "
               "exportado, se ha quitado de la pantalla (sigue en el registro "
               "y en su archivo).", EXITO, deshacer)
+
+    # Lo que se decide para UN lote y no debe pasar al siguiente.
+    _ESTADO_DE_LOTE = ("_periodo_manual_valor", "_periodo_lote",
+                       "_decisiones_conflicto_nif", "_cliente_elegido_lote",
+                       "_archivo_al_dia", "_archivo_con_problemas",
+                       "_ejercicio_elegido", "_fuera_de_otro_anio")
+
+    def _estado_de_lote(self) -> dict:
+        """Una copia de ese estado (para poder deshacer)."""
+        return {clave: copy.copy(getattr(self, clave, None))
+                for clave in self._ESTADO_DE_LOTE}
+
+    def _reiniciar_estado_de_lote(self, cliente_elegido: str = "") -> None:
+        """Deja como en un lote recién empezado lo que solo valía para el
+        anterior. Lo usan «Vaciar todo» y «Empezar lote nuevo con…»: antes
+        el segundo se dejaba el periodo puesto a mano, el ejercicio elegido
+        y el «archivo al día» del cliente anterior."""
+        self._periodo_manual_valor = "auto"
+        self._periodo_lote = PeriodoLote()
+        self._decisiones_conflicto_nif = {}
+        self._cliente_elegido_lote = cliente_elegido
+        self._archivo_al_dia = False
+        self._archivo_con_problemas = False
+        self._ejercicio_elegido = None
+        self._fuera_de_otro_anio = []
+        self._pintar_recuperar_otro_anio()
 
     def _vaciar_todo(self, *_, sin_preguntar: bool = False):
         """`sin_preguntar`: solo con el lote cerrado (ver _siguiente_cliente).
@@ -2672,7 +2794,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 f"{self.tabla.rowCount()} línea(s)"
                 + (f", y {por_leer} bloque(s) por leer" if por_leer else "")
                 + ") y empezar de cero?\n\n"
-                "Lo leído se perderá y habría que volver a pasarlo por Gemini.",
+                "Lo leído se perderá y habría que volver a pasarlo por Gemini."
+                + "".join(f"\n\nOjo: {motivo}."
+                          for motivo in self._por_perder_tras_exportar()),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._guardar_muestra_revision()
@@ -2680,7 +2804,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # ya no vuelve a aparecer en el lote vacío (ver _soltar_cola).
         self._soltar_cola(solo=en_la_pregunta)
         self._bloques = []
-        self._decisiones_conflicto_nif = {}
+        self._reiniciar_estado_de_lote()
         self._localizaciones = {}
         self._ultimo_borrado = []
         self._rutas_actuales = []
@@ -2688,13 +2812,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._escaneo_reciente = False
         self._escaneo_sin_identificar = False
         self._cliente_nif = self._cliente_nombre = ""
-        self._cliente_elegido_lote = ""
         self._cliente_por_decidir = False
         self._recargo_por_decidir = False
         self._recargo_sin_contestar = ""
-        self._periodo_manual_valor = "auto"
-        self._periodo_lote = PeriodoLote()
-        self._archivo_al_dia = False
         self.txt_buscar.clear()
         self._invalidar_contraste_registro()
         self.btn_deshacer_borrado.setEnabled(False)
@@ -3806,6 +3926,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._insertar_fila(registro, min(borrada.get("posicion", len(self.filas)),
                                               len(self.filas)))
         cantidad = len(self._ultimo_borrado)
+        vuelven = {id(borrada["registro"]) for borrada in self._ultimo_borrado}
+        self._fuera_de_otro_anio = [
+            x for x in getattr(self, "_fuera_de_otro_anio", [])
+            if id(x["registro"]) not in vuelven]
+        self._pintar_recuperar_otro_anio()
         self._ultimo_borrado = []
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)

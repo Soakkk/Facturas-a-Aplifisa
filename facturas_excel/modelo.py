@@ -122,6 +122,10 @@ class Factura:
     # registro, 1.26.4): mientras coincida, no se avisa «ya exportada en otro
     # lote» de lo que se acaba de exportar. Vacío: no se ha exportado aquí.
     exportada_en_lote: str = ""
+    # Huella de lo que fue al Excel en esa exportación (lote.huella_exportacion,
+    # 1.27): si la línea se edita después, ya no coincide y «Siguiente
+    # cliente» no da el lote por cerrado.
+    huella_exportada: str = ""
     requiv_a_mano: bool = False
     # (con varios tipos de IVA, esta fila es solo UNA parte: su base no puede
     #  cuadrar ella sola con el total impreso, que es el de la factura entera)
@@ -140,7 +144,8 @@ class Factura:
                      "sin_nif_destinatario", "no_deducible", "rectifica_a",
                      "nombre_sin_letra", "lineas_juntadas",
                      "redondeo_lineas_iva", "redondeo_lineas_requiv",
-                     "lineas_leidas", "iva_a_mano", "requiv_a_mano"}
+                     "lineas_leidas", "iva_a_mano", "requiv_a_mano",
+                     "huella_exportada"}
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name not in excluidos}
 

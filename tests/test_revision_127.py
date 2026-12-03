@@ -1,0 +1,229 @@
+"""Lo que dos revisiones a la contra encontraron en la 1.27.
+
+Una prueba por arreglo: cada una falla sin el suyo. Lo grave primero (no
+perder trabajo ni exportar mal sin enterarse). Datos de prueba: ni nombres
+ni NIF reales.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+import facturas_excel.app as modulo_app
+from facturas_excel import ventana_aplifisa
+from facturas_excel.app import C_CUENTA, C_GXX
+
+import test_flujo_campana as campana
+from test_flujo_campana import (
+    CLIENTE, SOCIEDAD, _boton, _exportable, _exportado_y_archivado, _factura,
+    _llega_otro_cliente, _ventana, _ventas)
+
+_app = QApplication.instance() or QApplication([])
+
+
+def _preguntas(monkeypatch, respuesta=QMessageBox.No):
+    """Lo que se pregunta (título y texto), contestando siempre lo mismo."""
+    vistas = []
+    monkeypatch.setattr(
+        modulo_app.QMessageBox, "question",
+        lambda *a, **_k: vistas.append((a[1], a[2])) or respuesta)
+    return vistas
+
+
+def _pulsar(monkeypatch, texto, vistos=None):
+    def pulsar(caja):
+        if vistos is not None:
+            vistos.append(caja.text() + "\n" + caja.informativeText())
+        next(b for b in caja.buttons() if texto in b.text()).click()
+    monkeypatch.setattr(QMessageBox, "exec", pulsar)
+
+
+# =====================================================================
+# F1. El lote no está «cerrado» si se tocó después de exportar
+# =====================================================================
+def test_una_linea_corregida_despues_de_exportar_ya_no_deja_el_lote_cerrado(
+        monkeypatch):
+    v = _exportado_y_archivado(monkeypatch)
+    assert v._lote_cerrado()
+    v.tabla.item(0, C_CUENTA).setText("628")
+    v.tabla.item(0, C_GXX).setText("G16")
+    # Sigue constando como exportada (su NIF, número y fecha no cambian)…
+    assert all(f.exportada_aqui for f in v.filas)
+    # …pero el Excel lleva la cuenta de antes: se pregunta, diciendo por qué.
+    assert not v._lote_cerrado()
+    vistas = _preguntas(monkeypatch)
+    v._siguiente_cliente()
+    assert [titulo for titulo, _ in vistas] == ["Vaciar todo"]
+    assert "hay 1 línea cambiada después de exportar" in vistas[0][1]
+    assert len(v.filas) == 2
+    # Si se deja como salió en el Excel, vuelve a estar cerrado.
+    v.tabla.item(0, C_CUENTA).setText("622")
+    v.tabla.item(0, C_GXX).setText("G13")
+    assert v._lote_cerrado()
+
+
+def test_una_linea_quitada_sin_exportar_tampoco_deja_el_lote_cerrado(
+        monkeypatch):
+    from test_exportar_sin_parar import _ventana_con_taco
+    v, _carpeta = _ventana_con_taco(monkeypatch, hojas=3)
+    v.tabla.selectRow(2)
+    v._eliminar_seleccion()
+    v._exportar_todo()
+    v._esperar_archivo()
+    assert all(f.exportada_aqui for f in v.filas) and len(v.filas) == 2
+    assert not v._lote_cerrado()
+    vistas = _preguntas(monkeypatch)
+    v._siguiente_cliente()
+    assert "hay 1 línea quitada sin exportar" in vistas[0][1]
+    assert len(v.filas) == 2
+
+
+def test_empezar_lote_nuevo_no_quita_lo_anterior_si_se_toco_tras_exportar(
+        monkeypatch):
+    from facturas_excel.procesar import FacturaProcesada
+    v = _exportado_y_archivado(monkeypatch)
+    v._bloques[0]["procesadas"] = [
+        (b"", FacturaProcesada("gasto", [f.factura], "622", "G13", "", 1))
+        for f in v.filas]
+    v.tabla.item(0, C_CUENTA).setText("628")
+    v.tabla.item(0, C_GXX).setText("G16")
+    _llega_otro_cliente(v)
+    assert not v._otros_clientes_exportados(SOCIEDAD)
+    assert "¿Facturas de otro cliente?" in v.banda.lbl.text()
+    v._empezar_lote_con(SOCIEDAD)
+    assert [b["nombre"] for b in v._bloques] == ["b1", "b2"]
+    assert "1 línea cambiada después de exportar" in v.banda.lbl.text()
+
+
+# =====================================================================
+# F2. «Archivo al día» es de todo el lote, no de la última exportación
+# =====================================================================
+def test_el_archivo_al_dia_no_lo_arregla_una_exportacion_posterior(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path)
+    resultados = [True, False, False]         # ¿hubo problemas al archivar?
+    monkeypatch.setattr(
+        v, "_archivar_exportacion",
+        lambda exportadas, rutas, al_terminar=None: al_terminar(
+            "\nArchivo.", resultados.pop(0)))
+    v._exportar_todo()
+    assert not v._archivo_al_dia
+    # Otra factura más, exportada sola y esta vez bien archivada: lo de la
+    # primera sigue sin archivar.
+    v._anadir_fila(b"", _factura("F-9"), "gasto", "622", "G13", "", "b1")
+    v._revalidar_todo()
+    _pulsar(monkeypatch, "Exportar solo las nuevas")
+    v._exportar_todo()
+    assert all(f.exportada_aqui for f in v.filas)
+    assert not v._archivo_al_dia and not v._lote_cerrado()
+    # Si vuelve a salir el lote entero y se archiva bien, ya sí.
+    _pulsar(monkeypatch, "Incluirlas todas otra vez")
+    v._exportar_todo()
+    assert v._archivo_al_dia and v._lote_cerrado()
+
+
+def test_una_exportacion_que_falla_no_deja_el_lote_cerrado(monkeypatch):
+    v = _exportado_y_archivado(monkeypatch)
+    assert v._lote_cerrado()
+
+    def falla(*_a, **_k):
+        raise OSError("disco lleno")
+    monkeypatch.setattr(ventana_aplifisa, "exportar_excel", falla)
+    monkeypatch.setattr(modulo_app.QMessageBox, "critical", lambda *a: None)
+    _pulsar(monkeypatch, "Incluirlas todas otra vez")
+    v._exportar_todo()
+    assert not v._archivo_al_dia and not v._lote_cerrado()
+
+
+# =====================================================================
+# F5. Las de otro año que se dejan fuera no se pierden de vista
+# =====================================================================
+def _diciembre_con_una_de_enero():
+    facturas = [_factura(f"D-{i}", fecha=f"{10 + i}/12/2025") for i in range(4)]
+    facturas.insert(2, _factura("E-1", fecha="04/01/2026",
+                                nombre="PROVEEDOR DE ENERO SL"))
+    return facturas
+
+
+def test_las_de_otro_anio_se_recuperan_aunque_despues_se_elimine_otra_fila(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path, _diciembre_con_una_de_enero())
+    assert not v.act_recuperar_otro_anio.isEnabled()
+    v._dejar_fuera_otro_anio()
+    assert v.act_recuperar_otro_anio.text() == "Recuperar las de otro año (1)"
+    # Va con la sesión guardada.
+    assert [x["dato"][1] for x in v._datos_sesion()["fuera_de_otro_anio"]] == [
+        "E-1"]
+    # Eliminar otra fila (y deshacerlo) pisaba el «Deshacer» de las de enero.
+    v.tabla.selectRow(0)
+    v._eliminar_seleccion()
+    v._deshacer_borrado()
+    assert [f.factura.num_factura for f in v.filas] == [
+        "D-0", "D-1", "D-2", "D-3"]
+    assert len(v._fuera_de_otro_anio) == 1
+    v.act_recuperar_otro_anio.trigger()
+    assert [f.factura.num_factura for f in v.filas] == [
+        "D-0", "D-1", "E-1", "D-2", "D-3"]
+    assert not any(f.factura.eliminada for f in v.filas)
+    assert not v._fuera_de_otro_anio
+    assert not v.act_recuperar_otro_anio.isEnabled()
+
+
+def test_las_de_otro_anio_se_recuerdan_al_exportar_y_al_pasar_de_cliente(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path, _diciembre_con_una_de_enero())
+    v._dejar_fuera_otro_anio()
+    v.banda.btn_cerrar.click()                # el aviso con la lista se va
+    monkeypatch.setattr(
+        v, "_archivar_exportacion",
+        lambda exportadas, rutas, al_terminar=None: al_terminar("", False))
+    v._exportar_todo()
+    lista = ("Quedan fuera 1 de 2026 para su trimestre: "
+             "E-1 · PROVEEDOR DE ENERO SL · 04/01/2026")
+    assert lista in v.banda.lbl.text()
+    # Todo exportado y archivado, pero con una factura apartada: se pregunta.
+    assert v._archivo_al_dia and not v._lote_cerrado()
+    vistas = _preguntas(monkeypatch)
+    _boton(v, "Siguiente cliente").click()
+    assert lista in vistas[0][1] and len(v.filas) == 4
+    _preguntas(monkeypatch, QMessageBox.Yes)
+    v._siguiente_cliente()
+    assert not v.filas and not v._fuera_de_otro_anio
+
+
+# =====================================================================
+# F13. «Empezar lote nuevo con…» reinicia lo mismo que «Vaciar todo»
+# =====================================================================
+def test_empezar_lote_nuevo_no_arrastra_lo_decidido_para_el_cliente_anterior(
+        monkeypatch):
+    from facturas_excel.procesar import FacturaProcesada
+    v = _exportado_y_archivado(monkeypatch)
+    v._bloques[0]["procesadas"] = [
+        (b"", FacturaProcesada("gasto", [f.factura], "622", "G13", "", 1))
+        for f in v.filas]
+    _llega_otro_cliente(v)
+    v._periodo_manual_valor = "1"
+    v._ejercicio_elegido = 2026
+    v._decisiones_conflicto_nif = {"x": "y"}
+    v._cliente_elegido_lote = CLIENTE
+    assert v._archivo_al_dia
+
+    v._empezar_lote_con(SOCIEDAD)
+
+    assert v._periodo_manual_valor == "auto"
+    assert v._ejercicio_elegido is None
+    assert v._decisiones_conflicto_nif == {} and v._cliente_elegido_lote == ""
+    # Lo del cliente nuevo no está ni exportado ni archivado.
+    assert not v._archivo_al_dia and not v._lote_cerrado()
+    v.banda.btn_deshacer.click()              # y se puede deshacer entero
+    assert v._periodo_manual_valor == "1" and v._ejercicio_elegido == 2026
+    assert v._cliente_elegido_lote == CLIENTE and v._archivo_al_dia
+
+
+def test_vaciar_todo_olvida_el_ejercicio_elegido_a_mano():
+    v = _ventana([_factura("F-1")])
+    v._ejercicio_elegido = 2026
+    v._vaciar_todo(sin_preguntar=True)
+    assert v._ejercicio_elegido is None

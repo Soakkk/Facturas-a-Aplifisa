@@ -602,7 +602,8 @@ def test_los_menus_van_por_orden_de_trabajo():
                            "Configuración", "Ayuda"]
     # Exportar y vaciar están también en un menú, con su atajo a la vista.
     assert menus["Lote"] == ["Abrir PDF o imágenes…", "Escanear facturas",
-                             "Exportar a Aplifisa", "Siguiente cliente",
+                             "Exportar a Aplifisa", "Recuperar las de otro año",
+                             "Siguiente cliente",
                              "Vaciar todo…"]
     atajos = {a.text().split("\t")[0]: a.text().split("\t")[-1]
               for a in v.menuBar().actions()[0].menu().actions()
