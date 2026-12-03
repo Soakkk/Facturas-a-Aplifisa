@@ -219,7 +219,11 @@ def texto_estado(resumenes: Iterable[dict]) -> str:
     texto = (f"{hojas} hoja{'s' if hojas != 1 else ''} en {_seg(total)}"
              + (f" (Gemini {_seg(media)}/hoja)" if leidas else "") + ".")
     repetidas = sum(_reintentos(r) for r in resumenes)
-    if media >= SEGUNDOS_LENTO or repetidas:
+    # Una petición repetida en un taco de cuarenta hojas es lo normal: solo
+    # se dice si la media es lenta o se han repetido bastantes (dos como
+    # poco, y una de cada diez hojas).
+    muchas = repetidas >= max(2, hojas // 10)
+    if media >= SEGUNDOS_LENTO or muchas:
         motivos = []
         if media >= SEGUNDOS_LENTO:
             motivos.append(f"{_seg(media)} por hoja")

@@ -571,18 +571,20 @@ class Extractor:
                 if _es_timeout(e):
                     # Un tiron de red se reintenta una vez; si vuelve a
                     # colgarse, esta pagina se marca y el lote sigue.
-                    self._contar_reintento("timeout")
+                    # Se cuenta lo que de verdad se repite: el fallo que
+                    # acaba la hoja no es una petición repetida.
                     if intento == 0:
+                        self._contar_reintento("timeout")
                         self._anotar_hilo(motivo=tiempos.SEGUNDO_INTENTO)
                         continue
                     raise TiempoAgotado(
                         f"Gemini no contestó en {TIEMPO_LIMITE} segundos "
                         f"(se intentó dos veces).") from e
                 if "503" in msg or "unavailable" in msg:
-                    self._contar_reintento("503")
                     if intento < 2:
                         # Tras el último intento no se espera: no hay otro
                         # (eran 6 segundos parados por hoja para nada).
+                        self._contar_reintento("503")
                         self._anotar_hilo(motivo=tiempos.SATURADO)
                         time.sleep(2 * (intento + 1))
                     continue
@@ -610,7 +612,7 @@ class Extractor:
         ultimo_texto = ""
         tope = None
         self._anotar_hilo(pagina=pagina)
-        for _ in range(3):  # Gemini a veces emite JSON invalido; reintentar
+        for vez in range(3):  # Gemini a veces emite JSON invalido; reintentar
             try:
                 resp = self._llamar(modelo, img, tope)
             except (SinCredito, ModeloNoDisponible):
@@ -624,7 +626,8 @@ class Extractor:
             datos = _parse_json_tolerante(ultimo_texto)
             if isinstance(datos, dict):
                 return datos, (real or modelo), consumos
-            self._contar_reintento("json")
+            if vez < 2:               # tras la tercera ya no se repite
+                self._contar_reintento("json")
             if _cortada_por_el_tope(resp):
                 tope = MAX_TOKENS_AMPLIADO
         raise ErrorLectura(

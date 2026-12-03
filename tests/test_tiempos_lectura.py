@@ -158,7 +158,7 @@ def test_un_503_no_espera_despues_del_ultimo_intento(monkeypatch):
     with pytest.raises(RuntimeError):
         extractor._llamar("gemini-uno", b"imagen")
     assert esperas == [2, 4]                 # antes, además, 6 s para nada
-    assert extractor.reintentos == {"503": 3}
+    assert extractor.reintentos == {"503": 2}       # las que se repitieron
 
 
 def test_se_cuentan_los_reintentos_por_tiempo_y_por_json(monkeypatch):
@@ -167,7 +167,7 @@ def test_se_cuentan_los_reintentos_por_tiempo_y_por_json(monkeypatch):
     extractor = _extractor(monkeypatch, cuelga)
     with pytest.raises(extraccion.TiempoAgotado):
         extractor._llamar("gemini-uno", b"imagen")
-    assert extractor.reintentos == {"timeout": 2}
+    assert extractor.reintentos == {"timeout": 1}
 
     respuestas = iter(["esto no es json", '{"num_factura": "F-1"}'])
     extractor = _extractor(monkeypatch, lambda **kw: SimpleNamespace(

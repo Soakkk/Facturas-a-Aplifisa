@@ -449,3 +449,43 @@ def test_lo_elegido_se_lee_en_el_hilo_de_la_ventana(monkeypatch):
     _app.processEvents()
     assert quien == [True]
     assert recibido == [["gemini-3.8-flash", "gemini-3.7-flash"]]
+
+
+# =====================================================================
+# F11. «Gemini va despacio» solo si es verdad
+# =====================================================================
+def _resumen_lectura(hojas, repetidas, media=2.0):
+    from facturas_excel import tiempos
+    return {"hojas": hojas, "leidas": hojas, "total": hojas * media,
+            "gemini_media": media,
+            "reintentos": {c: 0 for c in tiempos.CLASES_REINTENTO} | {
+                "503": repetidas}}
+
+
+@pytest.mark.parametrize("hojas, repetidas, media, lo_dice", [
+    (40, 1, 2.0, False),      # una repetida en cuarenta hojas: lo normal
+    (40, 3, 2.0, False),      # menos de una de cada diez
+    (40, 4, 2.0, True),
+    (5, 1, 2.0, False),
+    (5, 2, 2.0, True),
+    (40, 0, 20.0, True),      # la media sí es lenta
+])
+def test_gemini_despacio_solo_con_media_lenta_o_bastantes_repetidas(
+        hojas, repetidas, media, lo_dice):
+    from facturas_excel import tiempos
+    texto = tiempos.texto_estado([_resumen_lectura(hojas, repetidas, media)])
+    assert ("Gemini está contestando despacio" in texto) is lo_dice
+
+
+def test_el_json_que_ya_no_se_repite_no_cuenta_como_peticion_repetida(
+        monkeypatch):
+    from facturas_excel import extraccion
+    monkeypatch.setattr(extraccion.genai, "Client", lambda **kw: None)
+    extractor = extraccion.Extractor("clave-de-prueba", modelos=["gemini-uno"])
+    extractor.client = SimpleNamespace(models=SimpleNamespace(
+        generate_content=lambda **kw: SimpleNamespace(
+            text="esto no es json", model_version="gemini-uno",
+            usage_metadata=None, candidates=[])))
+    with pytest.raises(extraccion.ErrorLectura):
+        extractor._leer_con("gemini-uno", b"imagen", 1)
+    assert extractor.reintentos == {"json": 2}        # tres peticiones
