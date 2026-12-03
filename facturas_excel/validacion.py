@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from typing import Dict, List, Optional
 
@@ -137,6 +137,47 @@ def _fecha_de(fecha) -> Optional[date]:
 # Cada revisión del lote pregunta la fecha de cada línea unas diez veces, y
 # con 800 líneas se notaba: lo que ya se entendió no se vuelve a descifrar.
 _fecha_recordada = lru_cache(maxsize=8192)(_fecha_de)
+
+
+_UNA_FECHA = re.compile(r"\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}-\d{1,2}-\d{1,2}")
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+_MES_Y_ANIO = re.compile(
+    r"^(?:mes\s+de\s+)?(" + "|".join(_MESES) + r"|setiembre)\s+(?:de\s+|del\s+)?"
+    r"(\d{4})$", re.IGNORECASE)
+
+
+def fecha_operacion_de(texto) -> Optional[date]:
+    """La fecha de operación, también cuando lo leído es un periodo: su
+    último día («01/10/2026 - 31/10/2026», «octubre 2026» → 31/10/2026).
+
+    Una factura de suministros o de un servicio continuado trae el periodo
+    facturado; a la columna «Fecha Oper.» va un día, y el del devengo de
+    una operación de tracto sucesivo no es anterior al fin del periodo.
+    Solo para la fecha de OPERACIÓN: la de la factura ha de ser una fecha."""
+    dia = fecha_de(texto)
+    if dia or not texto:
+        return dia
+    limpio = " ".join(str(texto).split())
+    varias = [fecha_de(x) for x in _UNA_FECHA.findall(limpio)]
+    if len(varias) >= 2 and all(varias):
+        return max(varias)
+    mes = _MES_Y_ANIO.match(limpio)
+    if mes:
+        nombre = mes.group(1).lower().replace("setiembre", "septiembre")
+        numero, anio = _MESES.index(nombre) + 1, int(mes.group(2))
+        try:
+            siguiente = date(anio + numero // 12, numero % 12 + 1, 1)
+        except ValueError:
+            return None
+        return siguiente - timedelta(days=1)
+    return None
+
+
+def normalizar_fecha_operacion(texto):
+    """Como normalizar_fecha, pero un periodo se queda en su último día."""
+    dia = fecha_operacion_de(texto) if texto else None
+    return dia.strftime("%d/%m/%Y") if dia else texto
 
 
 def normalizar_fecha(fecha):
@@ -398,19 +439,35 @@ def trimestre_de(dia: date) -> int:
     return (dia.month - 1) // 3 + 1
 
 
-def aviso_fecha_operacion(fecha, fecha_operacion) -> str:
+# Un gasto: la factura llega unas semanas después de la entrega (el albarán
+# del 28 de septiembre facturado el 2 de octubre) y el IVA se deduce cuando
+# se recibe la factura (art. 99 de la Ley del IVA): eso no es para avisar.
+DIAS_GASTO_ANTERIOR = 45
+# La operación unos días después de la factura (se factura al pedir, se
+# entrega a los pocos días) tampoco.
+DIAS_POSTERIOR = 5
+
+
+def aviso_fecha_operacion(fecha, fecha_operacion, tipo: str | None = None) -> str:
     """Por qué hay que mirar la fecha de operación, o "" si no hay motivo.
 
     La fecha de operación sale al Excel (columna «Fecha Oper.») y hasta la
     1.26.4 no se veía en ningún sitio: un año mal leído (28/12/2025 en una
-    factura de enero de 2027) llegaba a Aplifisa sin que nadie lo viera. Se
-    avisa si cae en otro año o en otro trimestre que la factura, o después
-    de ella. Puede ser verdad (la factura de enero de una entrega de
-    diciembre): por eso es un aviso para comprobar, no un error.
+    factura de enero de 2027) llegaba a Aplifisa sin que nadie lo viera.
+    Puede ser verdad (la factura de enero de una entrega de diciembre): por
+    eso es un aviso para comprobar, no un error.
+
+    Se avisa de menos que en la primera 1.27, que marcaba casi todas las de
+    suministros (un aviso que sale siempre se deja de leer):
+      - de otro año: siempre;
+      - de otro trimestre: en un INGRESO siempre (manda el devengo, art. 75);
+        en un GASTO solo si es más de 45 días anterior a la factura;
+      - posterior a la factura: solo si pasa de 5 días.
+    `tipo`: "gasto" o "venta"; sin saberlo, como un ingreso (lo estricto).
     """
     if not fecha_operacion:
         return ""
-    operacion = fecha_de(fecha_operacion)
+    operacion = fecha_operacion_de(fecha_operacion)
     dia = fecha_de(fecha) if fecha else None
     arreglo = ("Compruebe las dos con el documento; la de operación se "
                "corrige o se vacía en la ficha de la factura.")
@@ -421,9 +478,11 @@ def aviso_fecha_operacion(fecha, fecha_operacion) -> str:
         return ""
     if operacion.year != dia.year:
         que = "es de otro año que"
-    elif trimestre_de(operacion) != trimestre_de(dia):
+    elif trimestre_de(operacion) != trimestre_de(dia) and (
+            tipo != "gasto"
+            or (dia - operacion).days > DIAS_GASTO_ANTERIOR):
         que = "es de otro trimestre que"
-    elif operacion > dia:
+    elif (operacion - dia).days > DIAS_POSTERIOR:
         que = "es posterior a"
     else:
         return ""
@@ -437,7 +496,9 @@ def porcentaje(v) -> str:
     return str(int(v)) if v.is_integer() else f"{v:g}".replace(".", ",")
 
 
-def validar(f: Factura) -> Resultado:
+def validar(f: Factura, tipo: str | None = None) -> Resultado:
+    """`tipo`: "gasto" o "venta", si se sabe (solo cambia de qué se avisa en
+    la fecha de operación)."""
     msgs: List[str] = []
     estado = OK
 
@@ -472,7 +533,9 @@ def validar(f: Factura) -> Resultado:
                          "fecha")
         # Una fecha antigua NO se marca: en un requerimiento las facturas
         # son de cualquier año y todas valen (criterio del usuario).
-        motivo = aviso_fecha_operacion(f.fecha, f.fecha_operacion)
+        motivo = aviso_fecha_operacion(
+            f.fecha, f.fecha_operacion,
+            getattr(f, "tipo_revision", None) or tipo)
         if motivo:
             # Va a la columna «Fecha Oper.» del Excel y no tiene columna en
             # la tabla: se ve y se corrige (o se vacía) en la ficha.
@@ -546,7 +609,8 @@ def validar(f: Factura) -> Resultado:
                      "pct_iva")
     elif f.pct_iva is not None and dia is not None:
         vigencia = VIGENCIA_IVA.get(round(abs(float(f.pct_iva)), 2))
-        devengo = (fecha_de(f.fecha_operacion) if f.fecha_operacion else None) \
+        devengo = (fecha_operacion_de(f.fecha_operacion)
+                   if f.fecha_operacion else None) \
             or dia
         if vigencia and not vigencia[0] <= devengo <= vigencia[1]:
             marcar_revisar(f"El IVA del {porcentaje(abs(f.pct_iva))}% solo se "

@@ -120,7 +120,7 @@ class ValidacionMixin:
         pasada = getattr(self, "_pasada", None) or self._preparar_pasada()
         f = pasada["facturas"][r]
         registro = self.filas[r]
-        res = validar(f)
+        res = validar(f, self._tipo_fila(r))
         estado = res.estado
         msgs = list(res.mensajes)
 

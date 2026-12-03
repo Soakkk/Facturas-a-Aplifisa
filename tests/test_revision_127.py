@@ -261,3 +261,79 @@ def test_vaciar_todo_olvida_el_ejercicio_elegido_a_mano():
     v._ejercicio_elegido = 2026
     v._vaciar_todo(sin_preguntar=True)
     assert v._ejercicio_elegido is None
+
+
+# =====================================================================
+# F6. Fecha de operación: avisar solo de lo que hay que mirar
+# =====================================================================
+import pytest
+from datetime import date
+
+from facturas_excel import validacion
+from facturas_excel.validacion import (
+    aviso_fecha_operacion, fecha_operacion_de, normalizar_fecha_operacion)
+
+
+@pytest.mark.parametrize("fecha, operacion, tipo, dice", [
+    # Un gasto facturado unos días después, ya en el trimestre siguiente.
+    ("02/10/2026", "30/09/2026", "gasto", ""),
+    ("05/10/2026", "31/08/2026", "gasto", ""),            # 35 días
+    ("20/11/2026", "30/09/2026", "gasto", "otro trimestre"),   # 51 días
+    # En un ingreso manda el devengo: cualquier cambio de trimestre.
+    ("02/10/2026", "30/09/2026", "venta", "otro trimestre"),
+    ("02/10/2026", "30/09/2026", None, "otro trimestre"),
+    # De otro año, siempre (el caso de enero).
+    ("05/01/2027", "28/12/2026", "gasto", "otro año"),
+    ("05/01/2027", "28/12/2026", "venta", "otro año"),
+    # Posterior: solo si pasa de 5 días.
+    ("10/11/2026", "12/11/2026", "gasto", ""),
+    ("10/11/2026", "15/11/2026", "venta", ""),
+    ("10/11/2026", "16/11/2026", "venta", "posterior"),
+    ("28/09/2026", "02/10/2026", "gasto", ""),
+])
+def test_la_fecha_de_operacion_avisa_solo_de_lo_que_hay_que_mirar(
+        fecha, operacion, tipo, dice):
+    aviso = aviso_fecha_operacion(fecha, operacion, tipo)
+    assert (dice in aviso) if dice else aviso == ""
+
+
+def test_un_periodo_como_fecha_de_operacion_es_su_ultimo_dia():
+    assert fecha_operacion_de("01/10/2026 - 31/10/2026") == date(2026, 10, 31)
+    assert fecha_operacion_de("del 01/10/2026 al 31/10/2026") == date(2026, 10, 31)
+    assert fecha_operacion_de("octubre 2026") == date(2026, 10, 31)
+    assert fecha_operacion_de("Diciembre de 2026") == date(2026, 12, 31)
+    assert fecha_operacion_de("febrero 2027") == date(2027, 2, 28)
+    assert fecha_operacion_de("mañana") is None
+    assert normalizar_fecha_operacion("01/10/2026 - 31/10/2026") == "31/10/2026"
+    assert normalizar_fecha_operacion("mañana") == "mañana"
+    # Ya no «no se entiende»: se compara con su último día.
+    assert aviso_fecha_operacion(
+        "10/11/2026", "01/10/2026 - 31/10/2026", "gasto") == ""
+    assert "No se entiende" in aviso_fecha_operacion("10/11/2026", "mañana")
+
+
+def test_el_periodo_leido_llega_a_la_factura_y_al_excel_como_un_dia():
+    from facturas_excel.exportar import _valor_celda
+    assert _valor_celda("fecha_operacion", "01/10/2026 - 31/10/2026",
+                        "texto") == "31/10/2026"
+    # La fecha de la factura no: ha de ser una fecha.
+    assert validacion.fecha_de("01/10/2026 - 31/10/2026") is None
+
+
+def test_en_la_tabla_un_gasto_facturado_dias_despues_no_queda_en_ambar(
+        monkeypatch):
+    monkeypatch.setattr(validacion, "_hoy", lambda: date(2027, 1, 20))
+    gasto = _ventana([_factura("F-1", fecha="02/10/2026",
+                               fecha_operacion="30/09/2026")])
+    assert not any("fecha de operación" in str(m)
+                   for m in gasto.filas[0].mensajes)
+    venta = _ventana([_factura("V-1", fecha="02/10/2026", concepto="705",
+                               subclave=None, fecha_operacion="30/09/2026")],
+                     tipo="venta")
+    assert any("otro trimestre" in str(m) for m in venta.filas[0].mensajes)
+
+
+def test_el_prompt_pide_la_fecha_de_operacion_solo_si_viene_expresa():
+    from facturas_excel.extraccion import _PROMPT
+    assert 'rellena "fecha_operacion" SOLO si la factura indica' in _PROMPT
+    assert "pon su ULTIMO dia" in _PROMPT

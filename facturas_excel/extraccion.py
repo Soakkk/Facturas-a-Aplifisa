@@ -277,6 +277,13 @@ Devuelve SOLO un JSON con esta estructura exacta:
 Numeros con punto decimal. Si la factura tiene varios tipos de IVA, pon una
 entrada por cada tipo en lineas_iva. Si un dato no aparece, usa null.
 
+FECHA DE OPERACION: rellena "fecha_operacion" SOLO si la factura indica
+expresamente una fecha de operacion, de entrega o de prestacion del servicio
+y es DISTINTA de la fecha de expedicion. Si lo que indica es un periodo (un
+mes, "del 01/10 al 31/10"), pon su ULTIMO dia. Si no la indica, o es la misma
+que la de la factura, null. No pongas ahi el vencimiento ni la fecha de un
+pedido.
+
 RECARGO DE EQUIVALENCIA: si la factura desglosa un "Recargo Equivalencia",
 "Recargo Equivalent" o "REC.EQUIV", va DENTRO de su linea de lineas_iva
 (pct_requiv y cuota_requiv), porque CADA TIPO DE IVA LLEVA SU PROPIO RECARGO:

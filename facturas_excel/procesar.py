@@ -29,7 +29,7 @@ from .conceptos import (
 from .extraccion import _num
 from .modelo import Factura
 from .sanear_lectura import _cuota_que_cuadra, _sumar, aviso_saneado
-from .validacion import fecha_de, normalizar_fecha, quitar_prefijo_es, validar_nif
+from .validacion import fecha_de, normalizar_fecha, normalizar_fecha_operacion, quitar_prefijo_es, validar_nif
 from .texto import limpiar, reparar, tiene_invisibles, visible
 
 
@@ -633,7 +633,8 @@ def construir(datos: dict, cliente_nif: str, cliente_nombre: str = "",
         documento_id=uuid4().hex,
         num_factura=acotar_numero(datos.get("num_factura")) or None,
         fecha=normalizar_fecha(datos.get("fecha")) or None,
-        fecha_operacion=normalizar_fecha(datos.get("fecha_operacion")) or None,
+        fecha_operacion=normalizar_fecha_operacion(
+            datos.get("fecha_operacion")) or None,
         nombre=acotar_nombre(nombre) or None,
         # El NIF, siempre limpio: el mismo proveedor viene unas veces
         # "A-82018474" y otras "A82018474", y con el guion se contaba como otro

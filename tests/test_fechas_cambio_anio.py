@@ -49,7 +49,7 @@ def _textos(v):
     ("05/01/2027", "28/12/2026", "otro año"),
     ("05/01/2027", "28/12/2025", "otro año"),
     ("02/10/2026", "30/09/2026", "otro trimestre"),
-    ("10/11/2026", "12/11/2026", "posterior"),
+    ("10/11/2026", "20/11/2026", "posterior"),
     ("10/11/2026", "31/31/2026", "No se entiende"),
 ])
 def test_fecha_de_operacion_dudosa_queda_en_ambar_con_las_dos_fechas(
