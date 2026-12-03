@@ -205,6 +205,24 @@ def test_las_de_otro_anio_se_recuperan_aunque_despues_se_elimine_otra_fila(
     assert not v.act_recuperar_otro_anio.isEnabled()
 
 
+def test_las_de_otro_anio_siguen_recuperables_al_volver_a_abrir_el_programa():
+    from facturas_excel import sesion
+    from facturas_excel.app import VentanaPrincipal
+    v = _ventana(_diciembre_con_una_de_enero())
+    v._bloques[0]["procesadas"] = []          # como lo deja la lectura
+    v._dejar_fuera_otro_anio()
+    sesion.guardar(v._datos_sesion())
+    otra = VentanaPrincipal(comprobar_updates=False, restaurar_sesion=True)
+    assert [f.factura.num_factura for f in otra.filas] == [
+        "D-0", "D-1", "D-2", "D-3"]
+    assert otra.act_recuperar_otro_anio.isEnabled()
+    assert "Quedan fuera 1 de 2026" in otra._texto_fuera_de_otro_anio()
+    otra._recuperar_otro_anio()
+    assert [f.factura.num_factura for f in otra.filas] == [
+        "D-0", "D-1", "E-1", "D-2", "D-3"]
+    assert not any(f.factura.eliminada for f in otra.filas)
+
+
 def test_las_de_otro_anio_se_recuerdan_al_exportar_y_al_pasar_de_cliente(
         monkeypatch, tmp_path):
     v = _exportable(monkeypatch, tmp_path, _diciembre_con_una_de_enero())
