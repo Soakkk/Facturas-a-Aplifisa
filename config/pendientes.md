@@ -1,9 +1,38 @@
 ## Cómo va el programa y qué necesito de ti
 
-Actualizado el 1 de diciembre de 2026 (versión 1.26.4). Apunta abajo lo que
+Actualizado el 3 de diciembre de 2026 (versión 1.27.0). Apunta abajo lo que
 veas y lo leo en la siguiente sesión de trabajo.
 
 ---
+
+### Lo nuevo de la 1.27: preparada para la campaña de enero
+
+Es la versión para el 4T. Tres bloques: **cambio de año** (dejar fuera las
+facturas de enero de un taco de diciembre y recuperarlas luego, fecha de
+operación a la vista en la ficha, el cuadre ya no da «Todo bien» si falta el
+4T en el listado), **muchos clientes seguidos** («Siguiente cliente», panel
+«Campaña» con F8, Excel con el trimestre en el nombre y «Copiar ruta», filtro
+«Todos los motivos», cuenta del proveedor de una vez, menús reordenados) y
+**Gemini** (la barra dice a qué se espera y cuánto tardó, comprueba una vez al
+día que los modelos existen, y el gasto estimado cuenta con la subida de enero).
+
+**Para comprobar en diciembre, antes de la campaña:**
+
+1. Pasa un cliente entero del 3T o de noviembre y dime qué estorba.
+2. Abre «Campaña» (F8) y rellena los regímenes que falten.
+3. Mira Ayuda → Diagnóstico después de una lectura lenta y dime qué pone.
+4. Configuración → Modelos de lectura → «Ver los modelos disponibles»: dime
+   qué lista sale. Desde aquí no puedo consultar a Google, y los precios y
+   modelos de 2027 están puestos según lo anunciado, sin confirmar.
+
+**Tres preguntas que siguen abiertas:**
+
+- ¿Aplifisa usa la «Fecha Oper.» (columna K) para decidir el trimestre?
+- El aviso del 1 % de transportistas: ¿solo para clientes en módulos?
+- Lectura de dos tipos de IVA con retención en una misma factura: ¿cómo queda
+  en Aplifisa?
+
+A partir de enero, solo arreglos: nada de funciones nuevas en plena campaña.
 
 ### Lo nuevo de la 1.26.4: arreglos de la tabla antes de la campaña
 
@@ -43,7 +72,7 @@ línea (sin % ni cuota); las facturas con retención van como siempre. Los demá
 
 La **primera vez que exportes** de cada persona física o comunidad de bienes
 se pregunta si está en directa y se recuerda; a las sociedades no. Se cambia en
-Configuración → Régimen de IRPF de este cliente. Lo ya importado como «Sólo
+Cliente → Régimen de IRPF de este cliente. Lo ya importado como «Sólo
 IVA» no cambia solo.
 
 **Para comprobar:** importa un Excel de un cliente en directa y mira que los
@@ -104,7 +133,7 @@ intracomunitarias, IVA no deducible (tiques sin tu cliente, restaurantes,
 regalos), rectificativas cuya original no está en el lote y ventas que faltan
 contando las ya exportadas. Botón **«Por el total»** para una factura cuyo IVA
 no se deduce, y régimen de cliente **sin derecho a deducir** (actividad
-exenta) en Configuración → Régimen de IVA de este cliente. Por el total, la
+exenta) en Cliente → Régimen de IVA de este cliente. Por el total, la
 retención se conserva.
 
 ### Lo nuevo de la 1.23: no perder nada

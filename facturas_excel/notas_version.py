@@ -6,6 +6,61 @@ from . import ajustes
 
 
 NOTAS = {
+    "1.27.0": """
+<h2>Novedades de la versión 1.27: preparada para la campaña de enero</h2>
+<p><b>Cambio de año</b></p>
+<ul>
+  <li><b>Taco de diciembre con alguna factura de enero.</b> El aviso rojo y
+      «Exportar» ofrecen «Dejar fuera las de 2027»: salen del lote, el
+      programa le dice cuáles son para pasarlas con su trimestre, y se
+      recuperan en Lote → «Recuperar las de otro año». Si el lote es en
+      realidad el de enero, puede decir «El lote es de 2027».</li>
+  <li><b>La fecha de operación se ve en la ficha</b> de la factura y se
+      puede cambiar o vaciar. Si es de otro año, o muy distinta de la fecha
+      de la factura, queda en ámbar diciendo las dos fechas.</li>
+  <li><b>Cuadre con Aplifisa:</b> si en el listado faltan las facturas
+      exportadas del final del año, ya no sale «Todo bien»; pregunta si
+      falta importar el 4T.</li>
+  <li>El aviso de «falta una factura» ya no se apaga porque haya una venta
+      de enero en el taco, y «Recoger sueltos» no se confunde con los
+      vencimientos de enero.</li>
+</ul>
+<p><b>Muchos clientes seguidos</b></p>
+<ul>
+  <li><b>«Siguiente cliente»</b> (botón tras exportar, o Ctrl+Mayús+N): si
+      todo está exportado y archivado vacía la pantalla sin preguntar; si
+      queda algo por perder, pregunta y dice qué.</li>
+  <li><b>Panel «Campaña»</b> (menú Cliente, o F8): todos sus clientes con lo
+      que ya ha exportado de cada uno en el trimestre y «sin nada» en los
+      que faltan. Ahí mismo puede rellenar el régimen de IVA y de IRPF de
+      cada uno. «Exportado» es que salió el Excel, no que esté importado.</li>
+  <li><b>El Excel dice de qué trimestre es</b> (GASTOS_4T-2026_NOMBRE.xlsx)
+      y el aviso trae «Copiar ruta», para pegarla al importar en Aplifisa,
+      y «Abrir carpeta».</li>
+  <li><b>Ver juntos los avisos iguales:</b> desplegable nuevo «Todos los
+      motivos» («40 · Sin NIF del cliente»). Elija uno, Ctrl+A y «Marcar
+      revisada»; las que tengan además otro aviso se dejan para verlas
+      aparte.</li>
+  <li><b>La cuenta de un proveedor, de una vez:</b> al cambiarla a mano, el
+      programa ofrece ponerla en las demás facturas de ese proveedor.</li>
+  <li><b>Taco escaneado como gastos que era de ingresos:</b> una sola
+      pregunta en vez de un aviso por línea.</li>
+  <li><b>Menús más ordenados:</b> Lote, Documentos, Cliente (aquí están
+      ahora sus regímenes de IVA y de IRPF), Comprobar, Ver, Configuración
+      y Ayuda. Donde ponía «Ventas» pone «Ingresos».</li>
+</ul>
+<p><b>Gemini</b></p>
+<ul>
+  <li><b>Si tarda, se lo dice:</b> «Esperando a Gemini: la hoja 7 lleva
+      35 s…», «Google pide ir más despacio…». Al acabar, cuánto ha tardado
+      y si la lentitud era de Gemini. El detalle queda en Ayuda →
+      Diagnóstico.</li>
+  <li><b>Una vez al día comprueba que los modelos de lectura siguen
+      existiendo</b> y avisa si alguno no aparece. No cambia nada solo.</li>
+  <li><b>El gasto estimado</b> ya cuenta con la subida de tarifas del 1 de
+      enero de 2027.</li>
+</ul>
+""",
     "1.26.4": """
 <h2>Novedades de la versión 1.26.4: arreglos de la tabla antes de la campaña</h2>
 <ul>
