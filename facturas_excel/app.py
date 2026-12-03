@@ -523,6 +523,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.banda = BandaAvisos(self)
         self.banda.quitado.connect(self._aviso_quitado)
         self.banda.quitado.connect(self._taco_avisado)
+        self.banda.quitado.connect(self._oferta_cuenta_tras_aviso)
         cuerpo.addWidget(self.banda)
         self.combo_filtro_registro = ComboSinRueda()
         self.combo_filtro_registro.addItem("Aplifisa: todas", "todas")
@@ -2774,6 +2775,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._archivo_con_problemas = False
         self._ejercicio_elegido = None
         self._fuera_de_otro_anio = []
+        self._oferta_cuenta_en_espera = None
         self._pintar_recuperar_otro_anio()
 
     def _vaciar_todo(self, *_, sin_preguntar: bool = False):
@@ -3204,6 +3206,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                     # Se le quitó el «ES» del NIF-IVA (o un carácter que no
                     # se ve): la celda enseña el NIF que va a ir al Excel.
                     self.tabla.pintar(item.row(), registro, (C_NIF,))
+                if campo in ("concepto", "subclave") and cambiado:
+                    # La cuenta de esta línea la ha puesto una persona: no
+                    # la pisa el «Poner» de otra factura del proveedor.
+                    for x in (factura, *(registro.get("fuentes") or ())):
+                        x.cuenta_a_mano = True
                 if campo in ("cuota_iva", "cuota_requiv"):
                     # Escrita a mano (aunque sea la leída, para darla por
                     # buena), la cuota de una fila de líneas juntadas ya no
@@ -3316,6 +3323,28 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 and ((registro.factura.concepto or "").strip(),
                      (registro.factura.subclave or "").strip().upper()) != cuenta]
 
+    def _intocable_para_poner_cuenta(self, fila: int) -> bool:
+        """Una línea a la que no se le cambia la cuenta en bloque: ya salió
+        hacia Aplifisa (el Excel lleva la que tenía) o su cuenta la escribió
+        una persona en ella."""
+        registro = self.filas[fila]
+        return bool(registro.get("ya_exportada")
+                    or getattr(registro.factura, "cuenta_a_mano", False))
+
+    def _repartir_para_poner_cuenta(self, r) -> tuple:
+        """(a las que se les pondría la cuenta de `r`, cuántas se dejan)."""
+        otras = self._otras_del_proveedor_con_otra_cuenta(r)
+        poner = [o for o in otras if not self._intocable_para_poner_cuenta(o)]
+        return poner, len(otras) - len(poner)
+
+    @staticmethod
+    def _texto_dejadas_cuenta(dejadas: int) -> str:
+        if not dejadas:
+            return ""
+        s = "s" if dejadas != 1 else ""
+        return (f" {dejadas} no se toca{'n' if s else ''}: ya exportada{s} "
+                "o con la cuenta puesta a mano.")
+
     def _ofrecer_cuenta_al_proveedor(self, r) -> None:
         """Tras poner a mano la cuenta de una factura: si el proveedor tiene
         más en el lote con otra cuenta, se ofrece ponérsela también (con un
@@ -3329,7 +3358,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # A medio escribir (la cuenta sin su subclave todavía) no se ofrece.
         if not es_valido(cuenta, gxx):
             return
-        otras = self._otras_del_proveedor_con_otra_cuenta(r)
+        otras, dejadas = self._repartir_para_poner_cuenta(r)
         if not otras:
             return
         texto_cuenta = f"{cuenta}{f' ({gxx})' if gxx else ''}"
@@ -3342,16 +3371,52 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if actual < 0:
                 return
             self._poner_cuenta_al_proveedor(actual, cuenta, gxx, texto_cuenta)
-        self._avisar(
-            f"{f.nombre or 'Este proveedor'} tiene {len(otras)} línea(s) más "
-            f"en el lote con otra cuenta. ¿Ponerles también la {texto_cuenta}?",
-            INFO, deshacer=poner, segundos=30, boton="Poner")
+        nombre = f.nombre or "Este proveedor"
+
+        def ofrecer():
+            # Puede llegar más tarde (ver abajo): con el lote como esté.
+            actual = next((i for i, x in enumerate(self.filas) if x is origen), -1)
+            if actual < 0:
+                return
+            quedan, se_dejan = self._repartir_para_poner_cuenta(actual)
+            if not quedan or ((origen.factura.concepto or "").strip(),
+                              (origen.factura.subclave or "").strip().upper()
+                              or None) != (cuenta, gxx):
+                return
+            self._avisar(
+                f"{nombre} tiene {len(quedan)} línea(s) más en el lote con "
+                f"otra cuenta. ¿Ponerles también la {texto_cuenta}?"
+                + self._texto_dejadas_cuenta(se_dejan),
+                INFO, deshacer=poner, segundos=30, boton="Poner")
+        if self.banda.fijo() and self.banda.botones_extra:
+            # El aviso de la exportación (con «Copiar ruta», «Siguiente
+            # cliente»…) no se tapa: se dice en la barra de estado y se
+            # ofrece cuando ese aviso se cierre.
+            self._oferta_cuenta_en_espera = ofrecer
+            self.lbl_estado.setText(
+                f"{nombre} tiene {len(otras)} línea(s) más con otra cuenta: "
+                f"al cerrar el aviso de arriba se le ofrecerá ponerles la "
+                f"{texto_cuenta}.")
+            return
+        self._oferta_cuenta_en_espera = None
+        ofrecer()
+
+    def _oferta_cuenta_tras_aviso(self, *_texto) -> None:
+        """Se ha cerrado un aviso: si se quedó esperando el ofrecimiento de
+        una cuenta para el resto del proveedor, va ahora."""
+        ofrecer = getattr(self, "_oferta_cuenta_en_espera", None)
+        if ofrecer is None or not self.banda.isHidden() \
+                or getattr(self, "_cerrando", False):
+            return
+        self._oferta_cuenta_en_espera = None
+        ofrecer()
 
     def _poner_cuenta_al_proveedor(self, r, cuenta, gxx, texto_cuenta) -> None:
         """La cuenta de la fila `r`, en el resto de facturas de su proveedor
         (lo ha pedido la persona en el aviso). Se puede deshacer."""
         antes = []
-        for otra in self._otras_del_proveedor_con_otra_cuenta(r):
+        otras, dejadas = self._repartir_para_poner_cuenta(r)
+        for otra in otras:
             registro = self.filas[otra]
             # La línea a la vista y sus originales («por el total»).
             facturas = list({id(x): x for x in
@@ -3381,7 +3446,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._avisar("Deshecho: esas líneas vuelven a la cuenta que "
                          "tenían.", INFO)
         self._avisar(f"Cuenta {texto_cuenta} puesta en {len(antes)} línea(s) "
-                     "más de este proveedor.", EXITO, deshacer=deshacer)
+                     "más de este proveedor."
+                     + self._texto_dejadas_cuenta(dejadas), EXITO,
+                     deshacer=deshacer)
 
     def _unificar_nombres_en_tabla(self, fila_editada: int | None = None) -> str:
         """Un NIF, un nombre en todo el lote. Al corregir el NIF de una

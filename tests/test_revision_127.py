@@ -601,3 +601,65 @@ def test_la_etiqueta_del_periodo_no_dice_trimestres_que_no_lleva():
                    "INGRESOS_1T+2T+4T-2026_TALLERES PRUEBA SL_2.xlsx",
                    "GASTOS_1T-3T-2026_TALLERES PRUEBA SL.xlsx"):
         assert _RE_EXCEL.match(nombre).group(2) == "TALLERES PRUEBA SL", nombre
+
+
+# =====================================================================
+# F17. «Poner» la cuenta al resto no pisa lo exportado ni lo puesto a mano
+# =====================================================================
+def test_poner_la_cuenta_al_resto_respeta_lo_exportado_y_lo_puesto_a_mano():
+    from datetime import datetime
+    from facturas_excel import registro_facturas
+    facturas = [_factura(f"F-{i}") for i in range(1, 5)]
+    # La F-3 ya salió hacia Aplifisa con su cuenta.
+    registro_facturas.exportar(CLIENTE, {"gasto": [facturas[2]]},
+                               {"gasto": "GASTOS.xlsx"}, "CLIENTE PRUEBA",
+                               cuando=datetime(2026, 11, 20, 10, 0))
+    v = _ventana(facturas)
+    assert v.filas[2].ya_exportada
+    # La F-2 tiene su cuenta puesta a mano.
+    v.tabla.item(1, C_CUENTA).setText("629")
+    v.tabla.item(1, C_GXX).setText("G22")
+    v.banda.ocultar()
+
+    v.tabla.item(0, C_CUENTA).setText("628")
+    v.tabla.item(0, C_GXX).setText("G16")
+
+    assert "tiene 1 línea(s) más en el lote con otra cuenta" in v.banda.lbl.text()
+    assert ("2 no se tocan: ya exportadas o con la cuenta puesta a mano."
+            in v.banda.lbl.text())
+    v.banda.btn_deshacer.click()                      # «Poner»
+    assert campana._cuentas(v) == [("628", "G16"), ("629", "G22"),
+                                   ("622", "G13"), ("628", "G16")]
+    assert "puesta en 1 línea(s) más" in v.banda.lbl.text()
+    assert "2 no se tocan" in v.banda.lbl.text()
+
+
+# =====================================================================
+# F18. El ofrecimiento de la cuenta no tapa el aviso de la exportación
+# =====================================================================
+def test_ofrecer_la_cuenta_espera_a_que_se_cierre_el_aviso_de_exportar(
+        monkeypatch, tmp_path):
+    v = _exportable(monkeypatch, tmp_path)
+    v._exportar_todo()
+    v._esperar_archivo()
+    aviso = v.banda.lbl.text()
+    assert aviso.startswith("Exportación terminada") and v.banda.botones_extra
+    # Llega otra factura del proveedor, sin exportar, y se cambia una cuenta.
+    v._anadir_fila(b"", _factura("F-9"), "gasto", "622", "G13", "", "b1")
+    v._revalidar_todo()
+    v.tabla.item(0, C_CUENTA).setText("628")
+    v.tabla.item(0, C_GXX).setText("G16")
+    # El aviso de la exportación sigue ahí, con sus botones…
+    assert v.banda.lbl.text() == aviso
+    assert [b.text() for b in v.banda.botones_extra][-1] == "Siguiente cliente"
+    # …y se dice abajo.
+    assert "se le ofrecerá ponerles la 628 (G16)" in v.lbl_estado.text()
+    # Al cerrarlo, se ofrece (y no para la que ya está exportada).
+    v.banda.btn_cerrar.click()
+    assert "tiene 1 línea(s) más en el lote con otra cuenta" in v.banda.lbl.text()
+    assert "1 no se toca: ya exportada o con la cuenta puesta a mano." in (
+        v.banda.lbl.text())
+    assert v.banda.btn_deshacer.text() == "Poner"
+    v.banda.btn_deshacer.click()
+    assert campana._cuentas(v) == [("628", "G16"), ("622", "G13"),
+                                   ("628", "G16")]

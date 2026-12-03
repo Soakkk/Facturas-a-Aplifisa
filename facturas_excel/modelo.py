@@ -122,6 +122,9 @@ class Factura:
     # registro, 1.26.4): mientras coincida, no se avisa «ya exportada en otro
     # lote» de lo que se acaba de exportar. Vacío: no se ha exportado aquí.
     exportada_en_lote: str = ""
+    # La cuenta (o su subclave) la escribió una persona en ESTA línea: el
+    # «Poner» la cuenta de otra factura al resto del proveedor no la pisa.
+    cuenta_a_mano: bool = False
     # Huella de lo que fue al Excel en esa exportación (lote.huella_exportacion,
     # 1.27): si la línea se edita después, ya no coincide y «Siguiente
     # cliente» no da el lote por cerrado.
@@ -145,7 +148,7 @@ class Factura:
                      "nombre_sin_letra", "lineas_juntadas",
                      "redondeo_lineas_iva", "redondeo_lineas_requiv",
                      "lineas_leidas", "iva_a_mano", "requiv_a_mano",
-                     "huella_exportada"}
+                     "huella_exportada", "cuenta_a_mano"}
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name not in excluidos}
 
