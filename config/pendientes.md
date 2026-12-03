@@ -1,9 +1,17 @@
 ## Cómo va el programa y qué necesito de ti
 
-Actualizado el 3 de diciembre de 2026 (versión 1.27.0). Apunta abajo lo que
+Actualizado el 3 de diciembre de 2026 (versión 1.27.1). Apunta abajo lo que
 veas y lo leo en la siguiente sesión de trabajo.
 
 ---
+
+### Lo nuevo de la 1.27.1: la pantalla, más ordenada
+
+Solo aspecto, ninguna función cambia: filtros en su orden y sin cortes,
+botones con jerarquía (lo principal destacado, borrar aparte), «Exportar a
+Aplifisa» en verde cuando se puede, desplegables limpios. **Para comprobar:**
+que las flechas de los desplegables se ven bien en tu Windows y que con tu
+letra y tu pantalla nada se corta; si algo se descoloca, mándame una captura.
 
 ### Lo nuevo de la 1.27: preparada para la campaña de enero
 

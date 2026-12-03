@@ -52,10 +52,17 @@ def test_la_1_26_4_cuenta_los_arreglos_de_la_tabla():
 def test_la_1_27_cuenta_lo_de_la_campana():
     """Lo que cambia para enero, en su idioma: el cambio de año, pasar de un
     cliente a otro y qué hace el programa cuando Gemini tarda."""
-    from facturas_excel import __version__
-    assert __version__ == "1.27.0"
-    texto = " ".join(notas_version.contenido(__version__).split())
+    texto = " ".join(notas_version.contenido("1.27.0").split())
     for dicho in ("Dejar fuera las de 2027", "fecha de operación", "4T",
                   "Siguiente cliente", "Campaña", "GASTOS_4T-2026",
                   "Todos los motivos", "Esperando a Gemini", "Ingresos"):
+        assert dicho in texto, dicho
+
+
+def test_la_1_27_1_cuenta_el_repaso_de_la_pantalla():
+    from facturas_excel import __version__
+    assert __version__ == "1.27.1"
+    texto = " ".join(notas_version.contenido(__version__).split())
+    for dicho in ("filtros", "Limpiar filtros", "Exportar a Aplifisa",
+                  "desplegables", "ningún atajo"):
         assert dicho in texto, dicho

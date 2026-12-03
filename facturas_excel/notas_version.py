@@ -6,6 +6,24 @@ from . import ajustes
 
 
 NOTAS = {
+    "1.27.1": """
+<h2>Novedades de la versión 1.27.1: la pantalla, más ordenada</h2>
+<ul>
+  <li><b>Los filtros van juntos y en su orden</b> (estado, motivo, mes,
+      bloque, tipo y buscador). Ya no se corta el buscador ni se queda un
+      desplegable solo en otra fila.</li>
+  <li><b>«Limpiar filtros»</b> aparece junto a los filtros solo cuando hay
+      algo filtrado.</li>
+  <li><b>Los botones tienen jerarquía:</b> «Siguiente incidencia» y
+      «Correcta · siguiente» destacan; «Quitar bloque» y «Eliminar» quedan
+      aparte, a la derecha; y «Exportar a Aplifisa» se pone en verde cuando
+      ya se puede exportar.</li>
+  <li><b>Los desplegables se dibujan limpios</b>, sin la sombra rara, y
+      todos los botones y casillas tienen el mismo alto.</li>
+  <li><b>Con el programa vacío</b>, la tabla dice por dónde empezar.</li>
+  <li>No cambia ninguna función ni ningún atajo.</li>
+</ul>
+""",
     "1.27.0": """
 <h2>Novedades de la versión 1.27: preparada para la campaña de enero</h2>
 <p><b>Cambio de año</b></p>
