@@ -41,7 +41,8 @@ class ArchivoMixin:
                 "está encendida y conectada, y vuelva a intentarlo.\n\n"
                 "Mientras tanto puede usar «Abrir PDF o imágenes».")
             return
-        dialogo = DialogoEscaneo(disponibles, nombres_conocidos(), self)
+        dialogo = DialogoEscaneo(disponibles, nombres_conocidos(), self,
+                                 tipo=self._tipo_del_siguiente_taco())
         if dialogo.exec() != QDialog.Accepted:
             return
         dialogo.recordar()
@@ -65,6 +66,14 @@ class ArchivoMixin:
         self._hilo_escaneo.terminado.connect(self._on_escaneo_hecho)
         self._hilo_escaneo.fallo.connect(self._on_escaneo_fallo)
         self._hilo_escaneo.start()
+
+    def _tipo_del_siguiente_taco(self) -> str:
+        """Lo que se propone al escanear: siempre gastos, como antes de la
+        1.27. Alternar (tras un taco de gastos, proponer ingresos) fallaba
+        en cuanto un cliente traía dos tacos de gastos seguidos, que es lo
+        corriente, y el taco quedaba declarado al revés sin que nadie lo
+        hubiera elegido."""
+        return "gastos"
 
     # ---------- archivo: recoger sueltos y expedientes ----------
 

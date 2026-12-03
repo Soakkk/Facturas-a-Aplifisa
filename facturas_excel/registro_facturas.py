@@ -600,6 +600,22 @@ def exportadas_de(cliente_nif: str, cliente_nombre: str = "") -> Dict[str, dict]
     return _copia(resultado)
 
 
+def exportadas_del_ejercicio(ejercicio: int) -> List[Tuple[str, str, str, str]]:
+    """(NIF del cliente, «gasto»/«venta», fecha de la factura, cuándo se
+    exportó) de todo lo exportado de ese año, de todos los clientes: lo que
+    necesita el panel de campaña, en una sola consulta."""
+    try:
+        with _con() as con:
+            filas = con.execute(
+                "SELECT cliente_nif, tipo, fecha, exportada_en FROM facturas "
+                "WHERE ejercicio = ? AND exportada_en IS NOT NULL",
+                (int(ejercicio),)).fetchall()
+    except sqlite3.Error:
+        return []
+    return [(_nif(f[0]), lado(f[1] or "gasto"), f[2] or "", f[3] or "")
+            for f in filas]
+
+
 def _copia(exportadas: Dict[str, dict]) -> Dict[str, dict]:
     """Cada vez, fichas nuevas: lo que haga con ellas quien pregunta no
     cambia lo recordado."""

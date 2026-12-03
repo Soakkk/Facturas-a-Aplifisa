@@ -138,6 +138,39 @@ def ruta_excel_consolidado(cliente: str, ejercicio: int, tipo: str,
     return os.path.join(carpeta, f"{tipo_limpio.upper()}_{cliente_limpio}.xlsx")
 
 
+def etiqueta_periodo(ejercicio: Optional[int], trimestres) -> str:
+    """El periodo como va en el nombre del Excel: «4T-2026»; si son varios
+    trimestres seguidos, el rango («1T-3T-2026»); si no son seguidos, los
+    que son («1T+4T-2026»: antes salía el año, como si estuviera entero, o
+    un rango con un trimestre que no llevaba). El año solo, con los cuatro
+    (o sin ninguna fecha de la que sacarlos). "" si no se sabe el
+    ejercicio."""
+    if not ejercicio:
+        return ""
+    trimestres = sorted({int(t) for t in trimestres or () if t in (1, 2, 3, 4)})
+    if not trimestres or len(trimestres) == 4:
+        return str(ejercicio)
+    if len(trimestres) == 1:
+        return f"{trimestres[0]}T-{ejercicio}"
+    if trimestres[-1] - trimestres[0] == len(trimestres) - 1:
+        return f"{trimestres[0]}T-{trimestres[-1]}T-{ejercicio}"
+    return "+".join(f"{t}T" for t in trimestres) + f"-{ejercicio}"
+
+
+def excel_con_periodo(ruta: str, etiqueta: str) -> str:
+    """«GASTOS_<cliente>.xlsx» → «GASTOS_4T-2026_<cliente>.xlsx».
+
+    En campaña el Escritorio se llena de Excel de muchos clientes y de
+    varios trimestres: con el periodo delante se ve cuál es cuál al
+    importarlo, y el del 4T no se confunde con el del 3T del mismo cliente.
+    «Recoger sueltos» reconoce los dos nombres (recoger._RE_EXCEL)."""
+    carpeta, nombre = os.path.split(ruta)
+    encaje = re.match(r"^(GASTOS|INGRESOS)_(.+)$", nombre)
+    if not etiqueta or not encaje:
+        return ruta
+    return os.path.join(carpeta, f"{encaje.group(1)}_{etiqueta}_{encaje.group(2)}")
+
+
 def excel_sin_pisar(ruta: str) -> str:
     """La ruta tal cual si está libre; si no, «_2», «_3»… (como los escaneos).
 

@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from facturas_excel import (
-    almacen, archivo, costes, imagen_hoja, muestras_revision, sesion,
+    almacen, archivo, costes, imagen_hoja, muestras_revision, sesion, tiempos,
 )
 from facturas_excel.banda_avisos import AVISO, ERROR, INFO
 from facturas_excel.claves import leer_api_key
@@ -238,7 +238,8 @@ class LecturaMixin:
                 self.lbl_estado.setText(
                     f"Cola terminada: {procesados} bloque(s) procesado(s)."
                     + (f" {fallidos} no se pudieron leer (ver el aviso)."
-                       if pendientes else ""))
+                       if pendientes else "")
+                    + self._texto_tiempos_cola())
                 if pendientes:
                     self._volver_a_ofrecer_fallidos()
             # Lo dudoso se señala en el documento mientras se revisa lo demás.
@@ -268,6 +269,7 @@ class LecturaMixin:
             self.worker = Worker(self._rutas_actuales, api_key)
             self._seguir_lectura(self.worker)
             self.worker.start()
+            self._vigilar_espera()
         finally:
             self._iniciando_cola = False
 
@@ -827,6 +829,50 @@ class LecturaMixin:
         bloque = self._cola_completados + 1
         self.lbl_estado.setText(
             f"Cola {bloque}/{self._cola_total} · páginas {actual}/{total}")
+        self._decir_espera()
+
+    # ------------------------------------------- a qué se está esperando
+    def _vigilar_espera(self) -> None:
+        """Mientras se lee, cada segundo se mira si alguna hoja lleva mucho
+        esperando a Gemini (o Google ha pedido una pausa) para decirlo en la
+        barra: sin esto eran minutos con la pantalla quieta."""
+        try:
+            reloj = getattr(self, "_reloj_espera", None)
+            if reloj is None:
+                reloj = self._reloj_espera = QTimer(self)
+                reloj.setInterval(1000)
+                reloj.timeout.connect(self._decir_espera)
+            reloj.start()
+        except Exception:
+            pass                # es un aviso: no puede estorbar a la lectura
+
+    def _decir_espera(self) -> None:
+        """Añade a la barra de estado a qué se espera, y lo quita al acabar."""
+        try:
+            leyendo = (not self._cerrando and self._lectura_en_curso()
+                       and not self._lectura_descartada(self._elemento_cola_actual))
+            espera = getattr(self.worker, "espera", None) if leyendo else None
+            texto = espera.texto() if espera is not None else ""
+            dicho = getattr(self, "_espera_dicha", "")
+            actual = self.lbl_estado.text()
+            # Lo que ponía la barra antes de añadirle la espera (si alguien
+            # ha escrito otra cosa mientras, manda lo nuevo).
+            base = getattr(self, "_espera_base", "") \
+                if dicho and actual == dicho else actual
+            if texto:
+                self._espera_base = base
+                self._espera_dicha = f"{base} · {texto}" if base else texto
+                self.lbl_estado.setText(self._espera_dicha)
+            elif dicho:
+                self._espera_dicha = ""
+                if actual == dicho:
+                    self.lbl_estado.setText(base)
+            if not leyendo:
+                reloj = getattr(self, "_reloj_espera", None)
+                if reloj is not None:
+                    reloj.stop()
+        except Exception:
+            pass
 
     def _capturar_original_aparte(self, ruta) -> Future | None:
         """Guarda el original en las muestras en un hilo aparte (en orden).
@@ -1051,7 +1097,62 @@ class LecturaMixin:
         # La muestra de revisión, con la de cada poco (la revisión del lote
         # ya la ha pedido): no una foto entera del lote por cada bloque.
         self._avisar_paginas_no_leidas(worker)
+        self._guardar_tiempos(worker)
         self._iniciar_siguiente_cola()
+
+    # ---------- ¿siguen existiendo los modelos de lectura? ----------
+    def _comprobar_modelos_al_arrancar(self) -> None:
+        """Pregunta a Google, en un hilo de fondo y como mucho una vez al día,
+        si los modelos configurados siguen disponibles con la clave. Sin
+        clave, sin red o con cualquier fallo, no pasa nada."""
+        from facturas_excel import modelos_gemini
+        try:
+            if self._cerrando or not modelos_gemini.toca_comprobar():
+                return
+            api_key = leer_api_key()
+        except Exception:
+            return
+        if not api_key:
+            return
+        hilo = self._hilo_modelos = modelos_gemini.HiloModelos(api_key)
+        hilo.resultado.connect(self._on_modelos_comprobados)
+        hilo.start()
+
+    def _on_modelos_comprobados(self, resultado) -> None:
+        from facturas_excel import modelos_gemini
+        if self._cerrando:
+            return
+        try:
+            modelos_gemini.marcar_comprobado()
+        except Exception:
+            pass
+        aviso = modelos_gemini.texto_aviso(resultado.get("faltan") or [],
+                                           resultado.get("disponibles") or [])
+        if not aviso:
+            return
+
+        def abrir():
+            self._configurar_modelos()
+        # No es del lote: vaciarlo no quita el aviso (ver banda_avisos).
+        abrir.fuera_del_lote = True
+        self._avisar(aviso, AVISO, deshacer=abrir, segundos=0,
+                     boton="Modelos de lectura…")
+
+    def _guardar_tiempos(self, worker) -> None:
+        """Lo que tardó el bloque recién leído, para decirlo al acabar la cola."""
+        resumen = getattr(worker, "tiempos", None)
+        if resumen:
+            if not hasattr(self, "_tiempos_cola"):
+                self._tiempos_cola = []
+            self._tiempos_cola.append(resumen)
+
+    def _texto_tiempos_cola(self) -> str:
+        """« 25 hojas en 48 s (Gemini 1,8 s/hoja).» de lo leído en esta cola
+        y, si Gemini ha ido lento, que no es el programa. Se dice una vez."""
+        resumenes = getattr(self, "_tiempos_cola", [])
+        self._tiempos_cola = []
+        texto = tiempos.texto_estado(resumenes)
+        return f" {texto}" if texto else ""
 
     @staticmethod
     def _quitar_aviso_conflicto(pr, mensaje: str) -> None:
@@ -1306,6 +1407,16 @@ class LecturaMixin:
         if not anteriores or not nif or nif in anteriores:
             return
         previo = next(b for b in self._bloques[:-1] if b["nif"])
+        if self._otros_clientes_exportados(nif):
+            # Lo anterior ya salió entero hacia Aplifisa: lo normal es que
+            # se haya empezado con el cliente siguiente sin vaciar antes.
+            self._avisar(
+                f"Este bloque es de otro cliente: {nombre or '?'} ({nif}). Lo "
+                f"anterior, de {previo['cliente'] or '?'}, ya está exportado "
+                "y archivado.", INFO,
+                deshacer=lambda: self._empezar_lote_con(nif), segundos=0,
+                boton=f"Empezar lote nuevo con {nombre or nif}", del_lote=True)
+            return
         # En la banda: una ventana aquí paraba la cola mientras estaba
         # abierta (y con otro bloque llegando, el programa se cerraba).
         self._avisar(

@@ -8,6 +8,7 @@ plano -> autodetecta el cliente -> tabla de revision con miniatura y semaforo
 from __future__ import annotations
 
 import argparse
+import copy
 import gc
 import os
 import sys
@@ -30,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from facturas_excel import (
     __version__, ajustes, archivo, copias, costes, errores, escaner, imagen_hoja,
     notas_version, pdf, pendientes, proveedores, revision_gemini, sesion, updater,
-    muestras_revision,
+    motivos, muestras_revision,
 )
 from facturas_excel.banda_avisos import AVISO, EXITO, INFO, BandaAvisos
 from facturas_excel.claves import guardar_api_key, leer_api_key
@@ -68,7 +69,7 @@ from facturas_excel.procesar import (
 )
 from facturas_excel.lote import (
     CON_ERROR, CORREGIDA, PENDIENTES, POR_REVISAR, REVISADA, SIN_VERIFICAR,
-    VERIFICADA, Fila,
+    VERIFICADA, Fila, cambiada_tras_exportar,
     filas_de_bloques, ordenar as ordenar_filas,
 )
 # Las columnas, los estados y el Worker se siguen importando desde aquí en
@@ -85,6 +86,7 @@ from facturas_excel.ventana_validacion import MENSAJES_DE_ESTADO
 # Datos de la cabecera de una factura (iguales en todas sus líneas).
 CAMPOS_CABECERA = ("num_factura", "fecha", "nombre", "nif", "concepto", "subclave")
 TODOS_LOS_MESES = "Todos los meses"
+TODOS_LOS_MOTIVOS = "Todos los motivos"
 # Las tres tarjetas (facturas, factura, totales), con el mismo aire y el
 # título a la misma altura en cualquier distribución.
 MARGENES_TARJETA = (12, 10, 12, 10)
@@ -117,6 +119,27 @@ MUESTRA_CADA_S = 60
 ESPERA_HILOS_AL_SALIR_S = 2
 
 
+def _terminar_proceso() -> None:
+    """Acaba el proceso ya, con hilos todavía trabajando.
+
+    En Windows `os._exit` pasa por ExitProcess, que mata a los demás hilos
+    donde estén y luego descarga las DLL (Qt, el SDK…): si uno tenía algo a
+    medias, esa descarga puede caerse con una violación de acceso y el
+    programa «se cierra mal» aunque ya estaba todo guardado. TerminateProcess
+    no descarga nada. Lo que hubiera que guardar ya está en disco."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+            kernel32.TerminateProcess(kernel32.GetCurrentProcess(), 0)
+        except Exception:
+            pass
+    os._exit(0)
+
+
 class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixin,
                         FichaMixin, QMainWindow):
     def __init__(self, comprobar_updates: bool = True,
@@ -135,6 +158,12 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Cada uno: dict(nombre, procesadas, cliente, nif)
         self._bloques = []
         self._ultimo_borrado = []
+        # Las de otro año que se dejaron fuera del lote (para su trimestre):
+        # se recuerdan mientras dure el lote, también en la sesión guardada.
+        self._fuera_de_otro_anio = []
+        self._archivo_al_dia = False
+        self._archivo_con_problemas = False
+        self._ejercicio_elegido = None
         self._duplicados = {}
         self._ejercicio_lote = None
         self._periodo_lote = PeriodoLote()
@@ -244,6 +273,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if self._comprobar_updates:
             QTimer.singleShot(
                 1500, lambda: self._comprobar_actualizaciones(silencioso=True))
+            # ¿Siguen en Google los modelos de lectura? (una vez al día)
+            QTimer.singleShot(3000, self._comprobar_modelos_al_arrancar)
 
     def _crear_interfaz(self):
         self._timer_divisores = QTimer(self)
@@ -383,6 +414,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_ver_incidencias = QPushButton("Ver incidencias")
         self.btn_ver_incidencias.clicked.connect(lambda: self._siguiente_incidencia())
         fila_alerta.addWidget(self.btn_ver_incidencias)
+        # Solo con facturas de otro año: dejarlas fuera o cambiar el ejercicio.
+        self.btn_otro_anio = QPushButton("Facturas de otro año…")
+        self.btn_otro_anio.clicked.connect(lambda: self._decidir_otro_anio())
+        self.btn_otro_anio.setVisible(False)
+        fila_alerta.addWidget(self.btn_otro_anio)
         lal.addLayout(fila_alerta)
         lal.addWidget(self.lbl_alerta_texto)
 
@@ -442,6 +478,20 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
              "Solo correctas", "Fuera del trimestre"])
         self.combo_filtro_estado.setToolTip("Qué facturas se ven en la tabla.")
         self.combo_filtro_estado.currentIndexChanged.connect(self._aplicar_filtro)
+        # Por motivo: en un taco grande los avisos se repiten (cuarenta
+        # tiques sin el NIF del cliente, veinte comidas…). Se ven juntos y
+        # se confirman de una vez con Ctrl+A y «Marcar revisada».
+        self.combo_filtro_motivo = ComboSinRueda()
+        self.combo_filtro_motivo.addItem(TODOS_LOS_MOTIVOS, None)
+        self.combo_filtro_motivo.setMinimumWidth(150)
+        self.combo_filtro_motivo.setMaximumWidth(240)
+        self.combo_filtro_motivo.setToolTip(
+            "Ver juntas las facturas pendientes que tienen el mismo aviso, "
+            "con cuántas son. Para darlas por buenas de una vez: Ctrl+A y "
+            "«Marcar revisada» (o «Por el total»). Solo se marcan las que se "
+            "ven y no tienen además otro aviso: esas se dejan para mirarlas "
+            "una a una.")
+        self.combo_filtro_motivo.currentIndexChanged.connect(self._aplicar_filtro)
         # Por mes: para cuadrar mes a mes con el listado de Aplifisa (los
         # totales de «Lo que se ve» son los de ese mes).
         self.combo_filtro_mes = ComboSinRueda()
@@ -493,6 +543,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         cuerpo.addWidget(self.alerta)
         self.banda = BandaAvisos(self)
         self.banda.quitado.connect(self._aviso_quitado)
+        self.banda.quitado.connect(self._taco_avisado)
+        self.banda.quitado.connect(self._oferta_cuenta_tras_aviso)
         cuerpo.addWidget(self.banda)
         self.combo_filtro_registro = ComboSinRueda()
         self.combo_filtro_registro.addItem("Aplifisa: todas", "todas")
@@ -720,6 +772,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.ficha = PanelFicha()
         self.ficha.setMinimumWidth(220)
         self.ficha.discrepancia_resuelta.connect(self._resolver_discrepancia)
+        self.ficha.fecha_operacion_cambiada.connect(self._poner_fecha_operacion)
         lf.addWidget(self.ficha, 1)
         self.split_factura.addWidget(lectura)
         self.split_factura.setStretchFactor(0, 1)
@@ -1012,8 +1065,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if self.factura_card.width() < necesario:
                 boton.setText("")
         filtros = (
-            self.lbl_mostrar, self.combo_filtro_estado, self.combo_filtro_mes,
-            self.caja_tipo, self.txt_buscar, self.combo_filtro_bloque,
+            self.lbl_mostrar, self.combo_filtro_estado,
+            self.combo_filtro_motivo, self.combo_filtro_mes, self.caja_tipo, self.txt_buscar, self.combo_filtro_bloque,
             self.combo_filtro_registro,
         )
         acciones = (
@@ -1532,35 +1585,77 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 flujo.flush()
             except Exception:
                 pass
-        os._exit(0)
+        _terminar_proceso()
 
     def _crear_atajos(self):
         """Lo que se usa cada dia, a un tecleo. No se tocan Supr ni Ctrl+Z:
-        son de editar celdas."""
+        son de editar celdas (vaciar el lote va con Ctrl+Mayús+Supr, y
+        pregunta antes)."""
         for teclas, accion in (
             ("Ctrl+E", self._escanear),
             ("Ctrl+O", self._cargar),
             ("Ctrl+G", self._exportar_todo),
             ("Ctrl+L", self._ver_escaneos),
             ("Ctrl+R", lambda: self._contrastar_registro()),
+            ("F8", self._ver_campana),
+            ("Ctrl+Shift+N", self._siguiente_cliente),
+            ("Ctrl+Shift+Del", lambda: self._vaciar_todo()),
         ):
             QShortcut(QKeySequence(teclas), self, activated=accion)
 
     # ---------- menu / actualizaciones ----------
     def _crear_menu(self):
-        escaneos = self.menuBar().addMenu("Escaneos")
-        escaneos.addAction("Escanear facturas	Ctrl+E", self._escanear)
-        escaneos.addAction("Ver los escaneos guardados…	Ctrl+L",
-                           self._ver_escaneos)
-        escaneos.addAction("Abrir la carpeta de escaneos",
-                           lambda: archivo.abrir(archivo.carpeta_escaneos()))
-        escaneos.addSeparator()
-        escaneos.addAction("Recoger facturas sueltas del Escritorio y Descargas…",
-                           self._recoger_sueltos)
-        escaneos.addAction("Deshacer la última recogida", self._deshacer_recogida)
-        escaneos.addAction("Expedientes por cliente y ejercicio…",
-                           self._ver_expedientes)
-        escaneos.addAction("Registro de facturas…", self._ver_registro_facturas)
+        # Por orden de trabajo: el lote que hay en pantalla, los documentos
+        # guardados, el cliente, comprobar con Aplifisa y, al final, lo que
+        # se toca de tarde en tarde (ver, configuración, ayuda). Cada orden
+        # con su atajo a la vista (los pone _crear_atajos).
+        lote = self.menuBar().addMenu("Lote")
+        lote.addAction("Abrir PDF o imágenes…\tCtrl+O", self._cargar)
+        lote.addAction("Escanear facturas\tCtrl+E", self._escanear)
+        lote.addSeparator()
+        self.accion_exportar = lote.addAction(
+            "Exportar a Aplifisa\tCtrl+G", self._exportar_todo)
+        lote.addSeparator()
+        self.act_recuperar_otro_anio = lote.addAction(
+            "Recuperar las de otro año", self._recuperar_otro_anio)
+        self.act_recuperar_otro_anio.setEnabled(False)
+        lote.addAction("Siguiente cliente\tCtrl+Shift+N", self._siguiente_cliente)
+        lote.addAction("Vaciar todo…\tCtrl+Shift+Supr",
+                       lambda: self._vaciar_todo())
+        # Como su botón de la cinta: apagado sin nada que exportar o con
+        # bloques por leer.
+        lote.aboutToShow.connect(lambda: self.accion_exportar.setEnabled(
+            self.btn_gastos.isEnabled()))
+
+        documentos = self.menuBar().addMenu("Documentos")
+        documentos.addAction("Ver los escaneos guardados…\tCtrl+L",
+                             self._ver_escaneos)
+        documentos.addAction("Abrir la carpeta de escaneos",
+                             lambda: archivo.abrir(archivo.carpeta_escaneos()))
+        documentos.addSeparator()
+        documentos.addAction(
+            "Recoger facturas sueltas del Escritorio y Descargas…",
+            self._recoger_sueltos)
+        documentos.addAction("Deshacer la última recogida", self._deshacer_recogida)
+        documentos.addSeparator()
+        documentos.addAction("Expedientes por cliente y ejercicio…",
+                             self._ver_expedientes)
+        documentos.addAction("Registro de facturas…", self._ver_registro_facturas)
+
+        # Lo del cliente, junto: quién es y cómo tributa (antes los
+        # regímenes estaban en Configuración, entre la API key y las copias).
+        cliente = self.menuBar().addMenu("Cliente")
+        self.accion_cambiar_cliente = cliente.addAction(
+            "Cambiar el cliente del lote…", lambda: self._cambiar_cliente())
+        cliente.addAction("Régimen de IVA de este cliente…",
+                          self._elegir_regimen_recargo)
+        cliente.addAction("Régimen de IRPF de este cliente…",
+                          self._elegir_regimen_irpf)
+        cliente.addSeparator()
+        cliente.addAction("Campaña: qué está exportado de cada cliente…\tF8",
+                          self._ver_campana)
+        cliente.aboutToShow.connect(lambda: self.accion_cambiar_cliente.setEnabled(
+            self.btn_cliente.isEnabled()))
 
         comprobar = self.menuBar().addMenu("Comprobar")
         self.btn_registro = comprobar.addAction(
@@ -1573,6 +1668,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Cuadre con Aplifisa: lo guardado en PDF…",
             lambda: self._cuadre_anual())
         self.accion_cuadre_anual.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        comprobar.addSeparator()
         # Ya no hay «Apartar para gestión manual»: lo dudoso queda en ámbar y
         # se exporta tras «Marcar revisada» (las apartadas no se registraban).
         self.accion_olvidar_exportacion = comprobar.addAction(
@@ -1624,44 +1720,47 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Volver al reparto de esta distribución", self._restablecer_pantalla)
         self.accion_restablecer.setStatusTip(
             "Los divisores y las columnas, como venían en la distribución elegida.")
-        config =self.menuBar().addMenu("Configuración")
+        # Lo general del programa (lo de cada cliente está en «Cliente»):
+        # la lectura con Gemini, Aplifisa y las carpetas.
+        config = self.menuBar().addMenu("Configuración")
         config.addAction("API key de Gemini…", self._configurar_key)
         config.addAction("Tope de gasto al mes…", self._configurar_tope)
-        config.addAction("Carpeta de documentación digitalizada…",
-                         self._configurar_carpeta_escaneos)
         config.addAction("Modelos de lectura y doble lectura…",
                          self._configurar_modelos)
         config.addAction("Calidad de lectura y coste…", self._configurar_calidad)
+        config.addSeparator()
         config.addAction("Textos de conceptos para Aplifisa…", self._configurar_textos)
-        config.addAction("Régimen de IVA de este cliente…",
-                         self._elegir_regimen_recargo)
-        config.addAction("Régimen de IRPF de este cliente…",
-                         self._elegir_regimen_irpf)
+        config.addSeparator()
+        config.addAction("Carpeta de documentación digitalizada…",
+                         self._configurar_carpeta_escaneos)
         config.addAction("Copias de seguridad…", self._copias_de_seguridad)
 
+        # «Pedir revisión del modelo Gemini» ya no está: preparaba una orden
+        # para pegar en una herramienta de desarrollo (Codex), no era para el
+        # asesor. Sigue en el código (btn_revisar_gemini) para quien lo lleva.
         menu = self.menuBar().addMenu("Ayuda")
-        menu.addAction("Buscar actualizaciones",
-                       lambda: self._comprobar_actualizaciones(silencioso=False))
-        menu.addAction("Pedir revisión del modelo Gemini",
-                       self._preparar_revision_gemini)
         menu.addAction("Novedades de esta versión…",
                        lambda: self._mostrar_notas_version(forzar=True))
         menu.addAction("Diagnóstico y sugerencias…",
                        lambda: self._mostrar_pendientes(al_arrancar=False))
+        menu.addSeparator()
         menu.addAction("Examen de precisión de la lectura…", self._examen_precision)
         menu.addAction("Abrir carpeta de ejemplos para revisión", self._abrir_muestras)
         menu.addAction("Preparar ZIP de ejemplos para revisión…", self._exportar_muestras)
+        menu.addSeparator()
+        menu.addAction("Buscar actualizaciones",
+                       lambda: self._comprobar_actualizaciones(silencioso=False))
         menu.addAction("Acerca de", self._acerca_de)
 
         crear_cinta(self)
 
     def _avisar(self, texto: str, tipo: str = INFO, deshacer=None,
                 segundos: int = 10, boton: str = "Deshacer",
-                del_lote: bool = False) -> None:
+                del_lote: bool = False, botones=None) -> None:
         """Aviso dentro de la ventana, sin bloquear (ver banda_avisos)."""
         if hasattr(self, "banda"):
             self.banda.mostrar(texto, tipo, deshacer=deshacer, segundos=segundos,
-                               boton=boton, del_lote=del_lote)
+                               boton=boton, del_lote=del_lote, botones=botones)
 
     def _copia_diaria(self) -> None:
         """Una copia de seguridad al día de lo que el programa recuerda.
@@ -1737,7 +1836,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self, "Acerca de",
             f"<b>Facturas a Aplifisa</b> v{__version__}<br><br>"
             "Lee facturas escaneadas con IA (Gemini), detecta al cliente, "
-            "clasifica gastos y ventas y genera el Excel que importa Aplifisa.<br><br>"
+            "clasifica gastos e ingresos y genera el Excel que importa Aplifisa.<br><br>"
             "Actualizaciones: github.com/Soakkk/Facturas-a-Aplifisa/releases")
 
     def _comprobar_actualizaciones(self, silencioso: bool):
@@ -1953,6 +2052,14 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "hay_recargo": getattr(self, "_hay_recargo", False),
             "regimen_recargo": self.combo_recargo.currentData(),
             "periodo_modo": getattr(self, "_periodo_manual_valor", "auto"),
+            "ejercicio_elegido": getattr(self, "_ejercicio_elegido", None),
+            "fuera_de_otro_anio": [
+                {"png": x["registro"].png, "factura": x["registro"].factura,
+                 "aviso": x["registro"].aviso or "",
+                 "bloque": x["registro"].bloque or "",
+                 "fuentes": x["registro"].fuentes, "tipo": x["tipo"],
+                 "posicion": x["posicion"], "dato": x["dato"]}
+                for x in getattr(self, "_fuera_de_otro_anio", [])],
             "localizaciones": {clave: localizar.a_guardar(cajas) for clave, cajas
                                in self._localizaciones.items()},
             "su_suma": self.tabla_su_suma.valores(),
@@ -2011,6 +2118,17 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             quitar_prefijo_es_del_lote(guardadas)
             self._cliente_nombre = datos.get("cliente_nombre", "")
             self._periodo_manual_valor = datos.get("periodo_modo", "auto")
+            self._ejercicio_elegido = datos.get("ejercicio_elegido")
+            # Las de otro año que se dejaron fuera: siguen recuperables.
+            self._fuera_de_otro_anio = [
+                {"registro": self._fila_guardada(
+                    convertir(x.get("png")), x["factura"], x["tipo"],
+                    x["factura"].concepto, x["factura"].subclave,
+                    x.get("aviso", ""), x.get("bloque", ""), x.get("fuentes")),
+                 "tipo": x["tipo"], "posicion": x.get("posicion", 0),
+                 "dato": x.get("dato")}
+                for x in datos.get("fuera_de_otro_anio") or []]
+            self._pintar_recuperar_otro_anio()
             self._localizaciones = {
                 clave: localizar.de_guardado(cajas)
                 for clave, cajas in (datos.get("localizaciones") or {}).items()}
@@ -2188,6 +2306,13 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Desde aquí no se empieza a leer nada ni se pregunta nada de la
         # lectura, y lo que llegue tarde no toca el lote.
         self._cerrando = True
+        # El reloj que dice a qué se espera de Gemini ya no tiene qué decir.
+        try:
+            reloj = getattr(self, "_reloj_espera", None)
+            if reloj is not None:
+                reloj.stop()
+        except Exception:
+            pass
         # Lo que se estaba señalando en el documento no hace falta ya.
         if getattr(self, "_hilo_localizar", None):
             self._hilo_localizar.cancelar()
@@ -2431,7 +2556,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _actualizar_selector_periodo(self) -> None:
         """Propone trimestre/anual y conserva cualquier elección manual."""
         facturas = [self._leer_fila(r) for r in range(self.tabla.rowCount())]
-        automatico = detectar_periodo(facturas)
+        automatico = detectar_periodo(self._del_ejercicio_del_lote(facturas))
         ejercicio = automatico.ejercicio
         actual = getattr(self, "_periodo_manual_valor", "auto")
         self.combo_periodo.blockSignals(True)
@@ -2484,6 +2609,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         quitados = [(i, b) for i, b in enumerate(self._bloques)
                     if b["nombre"] == nombre]
         self._bloques = [b for b in self._bloques if b["nombre"] != nombre]
+        fuera_antes = list(getattr(self, "_fuera_de_otro_anio", []))
+        self._fuera_de_otro_anio = [x for x in fuera_antes
+                                    if x["registro"].bloque != nombre]
+        self._pintar_recuperar_otro_anio()
         self._ultimo_borrado = []
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)
@@ -2499,6 +2628,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         def deshacer():
             for indice, bloque in quitados:
                 self._bloques.insert(min(indice, len(self._bloques)), bloque)
+            self._fuera_de_otro_anio = fuera_antes
+            self._pintar_recuperar_otro_anio()
             self._actualizar_combo_bloques()
             self._rellenar_tabla()
             self._revalidar_todo()
@@ -2509,7 +2640,175 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._avisar(f"Bloque «{nombre}» quitado del lote.", INFO,
                      deshacer=deshacer)
 
-    def _vaciar_todo(self):
+    def _lote_cerrado(self) -> bool:
+        """Si del lote ya no hay nada que se pueda perder: todas sus líneas
+        salieron en el Excel desde aquí (las repetidas no van), el archivo
+        del cliente está al día y no queda nada por leer."""
+        if not self.filas or self.archivando() \
+                or not getattr(self, "_archivo_al_dia", False):
+            return False
+        if self._bloques_por_leer() or self._cola_guardada or self._fallidos_cola:
+            return False
+        if self._por_perder_tras_exportar():
+            return False
+        repetidas = getattr(self, "_duplicados", {}) or {}
+        return all(fila.exportada_aqui or r in repetidas
+                   for r, fila in enumerate(self.filas))
+
+    def _por_perder_tras_exportar(self, bloques=None) -> list[str]:
+        """Lo que se perdería al vaciar aunque todas las líneas consten como
+        exportadas: las corregidas DESPUÉS de exportar (el Excel lleva lo de
+        antes), las quitadas del lote sin haber salido y las de otro año que
+        se dejaron fuera. Una frase por cada cosa (vacío: nada). `bloques`:
+        solo lo de esos bloques (por su nombre)."""
+        def dentro(bloque) -> bool:
+            return bloques is None or bloque in bloques
+        partes = []
+        cambiadas = sum(1 for fila in self.filas if dentro(fila.bloque)
+                        and fila.exportada_aqui and cambiada_tras_exportar(fila))
+        if cambiadas:
+            partes.append(
+                f"hay {cambiadas} línea{'s' if cambiadas != 1 else ''} "
+                f"cambiada{'s' if cambiadas != 1 else ''} después de exportar "
+                "(el Excel lleva lo de antes)")
+        fuera = [x for x in getattr(self, "_fuera_de_otro_anio", [])
+                 if dentro(x["registro"].bloque)]
+        de_fuera = {id(f) for x in fuera for f in x["registro"].fuentes}
+        quitadas = {}
+        for bloque in self._bloques:
+            if dentro(bloque["nombre"]):
+                for _png, pr in bloque.get("procesadas") or []:
+                    for f in pr.facturas:
+                        quitadas[id(f)] = f
+        for borrada in self._ultimo_borrado:
+            if dentro(borrada["registro"].bloque):
+                for f in borrada["registro"].fuentes:
+                    quitadas[id(f)] = f
+        n = sum(1 for clave, f in quitadas.items()
+                if getattr(f, "eliminada", False) and clave not in de_fuera
+                and not getattr(f, "exportada_en_lote", ""))
+        if n:
+            partes.append(f"hay {n} línea{'s' if n != 1 else ''} "
+                          f"quitada{'s' if n != 1 else ''} sin exportar")
+        if fuera:
+            partes.append(self._texto_fuera_de_otro_anio(fuera).strip())
+        return partes
+
+    def _siguiente_cliente(self) -> None:
+        """Vacía el lote para empezar con otro cliente. Con todo exportado y
+        archivado no se pregunta nada (ya no se pierde nada: está en el Excel
+        y en el registro); si queda algo, pregunta como «Vaciar todo»."""
+        self._esperar_archivo()
+        cerrado = self._lote_cerrado()
+        self._vaciar_todo(sin_preguntar=cerrado)
+        if cerrado and not self.filas:
+            self._avisar("Lote anterior cerrado (exportado y archivado). "
+                         "Listo para el siguiente cliente.", EXITO)
+
+    def _otros_clientes_exportados(self, nif: str) -> bool:
+        """Si todo lo que hay en el lote de OTROS clientes (los bloques que
+        no son de `nif`) ya salió en el Excel y está archivado."""
+        if not nif or self.archivando() \
+                or not getattr(self, "_archivo_al_dia", False):
+            return False
+        de_otros = {b["nombre"] for b in self._bloques if b.get("nif") != nif}
+        repetidas = getattr(self, "_duplicados", {}) or {}
+        filas = [(r, fila) for r, fila in enumerate(self.filas)
+                 if fila.bloque in de_otros]
+        if self._por_perder_tras_exportar(de_otros):
+            return False
+        return bool(filas) and all(fila.exportada_aqui or r in repetidas
+                                   for r, fila in filas)
+
+    def _empezar_lote_con(self, nif: str) -> None:
+        """Se queda con los bloques del cliente `nif` y quita los demás, que
+        ya están exportados (llegó un taco del cliente siguiente sin vaciar
+        antes). Si ya no lo están, no quita nada."""
+        self._esperar_archivo()
+        if not self._otros_clientes_exportados(nif):
+            de_otros = {b["nombre"] for b in self._bloques
+                        if b.get("nif") != nif}
+            motivos_ = self._por_perder_tras_exportar(de_otros)
+            self._avisar("Lo del cliente anterior ya no está todo exportado"
+                         + (" (" + "; ".join(motivos_) + ")" if motivos_ else "")
+                         + ": no se ha quitado nada. Expórtelo o quite su "
+                         "bloque con «Quitar bloque».", AVISO, segundos=0,
+                         del_lote=True)
+            return
+        antes = list(self._bloques)
+        estado_antes = self._estado_de_lote()
+        self._bloques = [b for b in self._bloques if b.get("nif") == nif]
+        nombre = next((b.get("cliente") for b in self._bloques
+                       if b.get("cliente")), "") or nif
+
+        def poner(texto, tipo, deshacer=None):
+            self._ultimo_borrado = []
+            self.btn_deshacer_borrado.setEnabled(False)
+            self.btn_deshacer_borrado.setVisible(False)
+            self._limpiar_filtros()
+            self._actualizar_combo_bloques()
+            self._preparar_recargo()
+            self._rellenar_tabla()
+            self._revalidar_todo()
+            self._pintar_cliente()
+            hay = self.tabla.rowCount() > 0
+            self.btn_gastos.setEnabled(hay and not self._bloques_por_leer())
+            self.btn_registro.setEnabled(hay)
+            self._avisar(texto, tipo, deshacer=deshacer)
+
+        def deshacer():
+            self._bloques = antes
+            for clave, valor in estado_antes.items():
+                setattr(self, clave, valor)
+            self._pintar_recuperar_otro_anio()
+            poner("Recuperados los bloques del cliente anterior.", INFO)
+        # Lo que se decidió para el lote del cliente anterior (el periodo
+        # puesto a mano, el ejercicio elegido…) no vale para este: como al
+        # vaciar. Si este cliente ya se eligió al llegar su bloque, se queda.
+        self._reiniciar_estado_de_lote(
+            cliente_elegido=nif if getattr(
+                self, "_cliente_elegido_lote", "") == nif else "")
+        quedan = {b["nombre"] for b in self._bloques}
+        self._fuera_de_otro_anio = [
+            x for x in estado_antes["_fuera_de_otro_anio"] or []
+            if x["registro"].bloque in quedan]
+        self._pintar_recuperar_otro_anio()
+        # El cliente del lote es ya el del bloque nuevo (lo puso su lectura).
+        self._cliente_nif, self._cliente_nombre = nif, nombre
+        poner(f"Lote nuevo con {nombre}: lo del cliente anterior, ya "
+              "exportado, se ha quitado de la pantalla (sigue en el registro "
+              "y en su archivo).", EXITO, deshacer)
+
+    # Lo que se decide para UN lote y no debe pasar al siguiente.
+    _ESTADO_DE_LOTE = ("_periodo_manual_valor", "_periodo_lote",
+                       "_decisiones_conflicto_nif", "_cliente_elegido_lote",
+                       "_archivo_al_dia", "_archivo_con_problemas",
+                       "_ejercicio_elegido", "_fuera_de_otro_anio")
+
+    def _estado_de_lote(self) -> dict:
+        """Una copia de ese estado (para poder deshacer)."""
+        return {clave: copy.copy(getattr(self, clave, None))
+                for clave in self._ESTADO_DE_LOTE}
+
+    def _reiniciar_estado_de_lote(self, cliente_elegido: str = "") -> None:
+        """Deja como en un lote recién empezado lo que solo valía para el
+        anterior. Lo usan «Vaciar todo» y «Empezar lote nuevo con…»: antes
+        el segundo se dejaba el periodo puesto a mano, el ejercicio elegido
+        y el «archivo al día» del cliente anterior."""
+        self._periodo_manual_valor = "auto"
+        self._periodo_lote = PeriodoLote()
+        self._decisiones_conflicto_nif = {}
+        self._cliente_elegido_lote = cliente_elegido
+        self._archivo_al_dia = False
+        self._archivo_con_problemas = False
+        self._ejercicio_elegido = None
+        self._fuera_de_otro_anio = []
+        self._oferta_cuenta_en_espera = None
+        self._pintar_recuperar_otro_anio()
+
+    def _vaciar_todo(self, *_, sin_preguntar: bool = False):
+        """`sin_preguntar`: solo con el lote cerrado (ver _siguiente_cliente).
+        Va por nombre: el clic de un botón trae su propio argumento."""
         por_leer = self._bloques_por_leer() + len(self._cola_guardada)
         # Se vacía lo que dice la pregunta: lo que llegue mientras está
         # abierta (un escaneo que acaba) no (ver _soltar_cola).
@@ -2520,13 +2819,15 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self.tabla_su_suma.limpiar()
             sesion.borrar()
             return
-        if QMessageBox.question(
+        if not sin_preguntar and QMessageBox.question(
                 self, "Vaciar todo",
                 f"¿Vaciar el lote entero ({len(self._bloques)} bloque(s), "
                 f"{self.tabla.rowCount()} línea(s)"
                 + (f", y {por_leer} bloque(s) por leer" if por_leer else "")
                 + ") y empezar de cero?\n\n"
-                "Lo leído se perderá y habría que volver a pasarlo por Gemini.",
+                "Lo leído se perderá y habría que volver a pasarlo por Gemini."
+                + "".join(f"\n\nOjo: {motivo}."
+                          for motivo in self._por_perder_tras_exportar()),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._guardar_muestra_revision()
@@ -2534,7 +2835,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # ya no vuelve a aparecer en el lote vacío (ver _soltar_cola).
         self._soltar_cola(solo=en_la_pregunta)
         self._bloques = []
-        self._decisiones_conflicto_nif = {}
+        self._reiniciar_estado_de_lote()
         self._localizaciones = {}
         self._ultimo_borrado = []
         self._rutas_actuales = []
@@ -2542,12 +2843,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._escaneo_reciente = False
         self._escaneo_sin_identificar = False
         self._cliente_nif = self._cliente_nombre = ""
-        self._cliente_elegido_lote = ""
         self._cliente_por_decidir = False
         self._recargo_por_decidir = False
         self._recargo_sin_contestar = ""
-        self._periodo_manual_valor = "auto"
-        self._periodo_lote = PeriodoLote()
         self.txt_buscar.clear()
         self._invalidar_contraste_registro()
         self.btn_deshacer_borrado.setEnabled(False)
@@ -2556,6 +2854,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._hay_recargo = False
         self.fila_recargo.setVisible(False)
         self.combo_filtro_estado.setCurrentIndex(0)
+        self.combo_filtro_motivo.setCurrentIndex(0)
         self.combo_filtro_bloque.setCurrentIndex(0)
         self.combo_filtro_mes.setCurrentIndex(0)
         self.tabla_su_suma.limpiar()
@@ -2806,7 +3105,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.combo_recargo.blockSignals(False)
 
     def _elegir_regimen_recargo(self) -> None:
-        """Configuración → Régimen de IVA del cliente: decirlo sin esperar a
+        """Cliente → Régimen de IVA de este cliente: decirlo sin esperar a
         que llegue una factura con recargo impreso."""
         nif = getattr(self, "_cliente_nif", "")
         nombre = getattr(self, "_cliente_nombre", "")
@@ -2829,7 +3128,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._revalidar_todo()
 
     def _elegir_regimen_irpf(self) -> None:
-        """Configuración → Régimen de IRPF del cliente: si está en estimación
+        """Cliente → Régimen de IRPF de este cliente: si está en estimación
         directa (sus apuntes van a Aplifisa como «IRPF/IVA») o no. Es lo
         mismo que se pregunta al exportar la primera vez; vale para las
         próximas exportaciones (lo ya exportado no cambia)."""
@@ -2850,6 +3149,21 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                          "Aplifisa como «"
                          + ("IRPF/IVA" if elegido == DIRECTA else "Sólo IVA")
                          + "» desde la próxima exportación.", INFO)
+
+    def _ver_campana(self) -> None:
+        """El panel de la campaña: qué se ha exportado ya de cada cliente en
+        el trimestre, y sus regímenes, para rellenarlos de una sentada."""
+        from facturas_excel.dialogo_campana import DialogoCampana
+        dialogo = DialogoCampana(self)
+        dialogo.exec()
+        nif = normaliza_nif(getattr(self, "_cliente_nif", ""))
+        if nif and nif in dialogo.cambiados and self._bloques:
+            # Se ha cambiado el régimen del cliente que hay cargado: el
+            # lote se rehace con él, como desde su menú.
+            self._perfil_columnas = (None,)
+            self._preparar_recargo()
+            self._rellenar_tabla()
+            self._revalidar_todo()
 
     def _anadir_fila(self, png, f: Factura, tipo, cuenta, gxx, aviso, bloque="",
                      fuentes=None):
@@ -2907,6 +3221,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         columna = item.column()
         cambiado = False
         a_las_fuentes = True
+        oferta_cuenta = None
         if item.row() < len(self.filas):
             # Lo escrito pasa a la factura en el momento: la tabla solo enseña.
             campo, valor = valor_de_celda(columna, item.text())
@@ -2919,6 +3234,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                     # Se le quitó el «ES» del NIF-IVA (o un carácter que no
                     # se ve): la celda enseña el NIF que va a ir al Excel.
                     self.tabla.pintar(item.row(), registro, (C_NIF,))
+                if campo in ("concepto", "subclave") and cambiado:
+                    # La cuenta de esta línea la ha puesto una persona: no
+                    # la pisa el «Poner» de otra factura del proveedor.
+                    for x in (factura, *(registro.get("fuentes") or ())):
+                        x.cuenta_a_mano = True
                 if campo in ("cuota_iva", "cuota_requiv"):
                     # Escrita a mano (aunque sea la leída, para darla por
                     # buena), la cuota de una fila de líneas juntadas ya no
@@ -2942,6 +3262,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             aviso = self._nombre_escrito_a_mano(item.row())
         elif columna in (C_CUENTA, C_GXX):
             aviso = self._cuenta_escrita_a_mano(item.row())
+            oferta_cuenta = item.row()
         else:
             aviso = ""
         # Al final, después de copiar el dato a otras facturas (eso las deja
@@ -2953,6 +3274,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self._revalidar_todo()
         if aviso:
             self.lbl_estado.setText(aviso)  # despues: _resumen pisa la barra
+        if oferta_cuenta is not None:
+            self._ofrecer_cuenta_al_proveedor(oferta_cuenta)
 
     def _on_tipo_cambiado(self, control) -> None:
         self._invalidar_contraste_registro()
@@ -3013,6 +3336,147 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         return (f"Guardado: las facturas de {f.nombre} irán a "
                 f"{cuenta}{f' ({gxx})' if gxx else ''} "
                 f"{descripcion_de(cuenta, gxx) or ''}".strip())
+
+    def _otras_del_proveedor_con_otra_cuenta(self, r) -> list[int]:
+        """Las demás facturas de gasto del lote con el NIF del proveedor de
+        la fila `r` y otra cuenta u otra subclave."""
+        f = self.filas[r].factura
+        nif = normaliza_nif(f.nif)
+        if not nif:
+            return []
+        cuenta = ((f.concepto or "").strip(), (f.subclave or "").strip().upper())
+        return [otra for otra, registro in enumerate(self.filas)
+                if otra != r and self._tipo_fila(otra) == "gasto"
+                and normaliza_nif(registro.factura.nif) == nif
+                and ((registro.factura.concepto or "").strip(),
+                     (registro.factura.subclave or "").strip().upper()) != cuenta]
+
+    def _intocable_para_poner_cuenta(self, fila: int) -> bool:
+        """Una línea a la que no se le cambia la cuenta en bloque: ya salió
+        hacia Aplifisa (el Excel lleva la que tenía) o su cuenta la escribió
+        una persona en ella."""
+        registro = self.filas[fila]
+        return bool(registro.get("ya_exportada")
+                    or getattr(registro.factura, "cuenta_a_mano", False))
+
+    def _repartir_para_poner_cuenta(self, r) -> tuple:
+        """(a las que se les pondría la cuenta de `r`, cuántas se dejan)."""
+        otras = self._otras_del_proveedor_con_otra_cuenta(r)
+        poner = [o for o in otras if not self._intocable_para_poner_cuenta(o)]
+        return poner, len(otras) - len(poner)
+
+    @staticmethod
+    def _texto_dejadas_cuenta(dejadas: int) -> str:
+        if not dejadas:
+            return ""
+        s = "s" if dejadas != 1 else ""
+        return (f" {dejadas} no se toca{'n' if s else ''}: ya exportada{s} "
+                "o con la cuenta puesta a mano.")
+
+    def _ofrecer_cuenta_al_proveedor(self, r) -> None:
+        """Tras poner a mano la cuenta de una factura: si el proveedor tiene
+        más en el lote con otra cuenta, se ofrece ponérsela también (con un
+        taco de cuarenta tiques del mismo sitio había que ir una a una). No
+        se hace solo: una gasolinera puede traer gasóleo y lavados."""
+        if r >= len(self.filas) or self._tipo_fila(r) != "gasto":
+            return
+        f = self.filas[r].factura
+        cuenta = (f.concepto or "").strip()
+        gxx = (f.subclave or "").strip().upper() or None
+        # A medio escribir (la cuenta sin su subclave todavía) no se ofrece.
+        if not es_valido(cuenta, gxx):
+            return
+        otras, dejadas = self._repartir_para_poner_cuenta(r)
+        if not otras:
+            return
+        texto_cuenta = f"{cuenta}{f' ({gxx})' if gxx else ''}"
+        origen = self.filas[r]
+
+        def poner():
+            # Por la fila de ahora: mientras el aviso estaba puesto se pudo
+            # ordenar la tabla o borrar una línea.
+            actual = next((i for i, x in enumerate(self.filas) if x is origen), -1)
+            if actual < 0:
+                return
+            self._poner_cuenta_al_proveedor(actual, cuenta, gxx, texto_cuenta)
+        nombre = f.nombre or "Este proveedor"
+
+        def ofrecer():
+            # Puede llegar más tarde (ver abajo): con el lote como esté.
+            actual = next((i for i, x in enumerate(self.filas) if x is origen), -1)
+            if actual < 0:
+                return
+            quedan, se_dejan = self._repartir_para_poner_cuenta(actual)
+            if not quedan or ((origen.factura.concepto or "").strip(),
+                              (origen.factura.subclave or "").strip().upper()
+                              or None) != (cuenta, gxx):
+                return
+            self._avisar(
+                f"{nombre} tiene {len(quedan)} línea(s) más en el lote con "
+                f"otra cuenta. ¿Ponerles también la {texto_cuenta}?"
+                + self._texto_dejadas_cuenta(se_dejan),
+                INFO, deshacer=poner, segundos=30, boton="Poner")
+        if self.banda.fijo() and self.banda.botones_extra:
+            # El aviso de la exportación (con «Copiar ruta», «Siguiente
+            # cliente»…) no se tapa: se dice en la barra de estado y se
+            # ofrece cuando ese aviso se cierre.
+            self._oferta_cuenta_en_espera = ofrecer
+            self.lbl_estado.setText(
+                f"{nombre} tiene {len(otras)} línea(s) más con otra cuenta: "
+                f"al cerrar el aviso de arriba se le ofrecerá ponerles la "
+                f"{texto_cuenta}.")
+            return
+        self._oferta_cuenta_en_espera = None
+        ofrecer()
+
+    def _oferta_cuenta_tras_aviso(self, *_texto) -> None:
+        """Se ha cerrado un aviso: si se quedó esperando el ofrecimiento de
+        una cuenta para el resto del proveedor, va ahora."""
+        ofrecer = getattr(self, "_oferta_cuenta_en_espera", None)
+        if ofrecer is None or not self.banda.isHidden() \
+                or getattr(self, "_cerrando", False):
+            return
+        self._oferta_cuenta_en_espera = None
+        ofrecer()
+
+    def _poner_cuenta_al_proveedor(self, r, cuenta, gxx, texto_cuenta) -> None:
+        """La cuenta de la fila `r`, en el resto de facturas de su proveedor
+        (lo ha pedido la persona en el aviso). Se puede deshacer."""
+        antes = []
+        otras, dejadas = self._repartir_para_poner_cuenta(r)
+        for otra in otras:
+            registro = self.filas[otra]
+            # La línea a la vista y sus originales («por el total»).
+            facturas = list({id(x): x for x in
+                             (registro.factura, *(registro.get("fuentes") or ()))
+                             }.values())
+            antes.append((registro, registro["aviso"],
+                          [(x, x.concepto, x.subclave) for x in facturas]))
+            for x in facturas:
+                x.concepto, x.subclave = cuenta, gxx
+            # La cuenta la ha decidido una persona: sobra «cuenta propuesta».
+            registro["aviso"] = quitar_aviso_cuenta(registro["aviso"])
+            self.tabla.pintar(otra, registro, (C_CUENTA, C_GXX))
+        if not antes:
+            return
+        self._revalidar_todo()
+
+        def deshacer():
+            for registro, aviso, valores in antes:
+                for x, concepto, subclave in valores:
+                    x.concepto, x.subclave = concepto, subclave
+                registro["aviso"] = aviso
+                fila = next((i for i, x in enumerate(self.filas)
+                             if x is registro), -1)
+                if fila >= 0:
+                    self.tabla.pintar(fila, registro, (C_CUENTA, C_GXX))
+            self._revalidar_todo()
+            self._avisar("Deshecho: esas líneas vuelven a la cuenta que "
+                         "tenían.", INFO)
+        self._avisar(f"Cuenta {texto_cuenta} puesta en {len(antes)} línea(s) "
+                     "más de este proveedor."
+                     + self._texto_dejadas_cuenta(dejadas), EXITO,
+                     deshacer=deshacer)
 
     def _unificar_nombres_en_tabla(self, fila_editada: int | None = None) -> str:
         """Un NIF, un nombre en todo el lote. Al corregir el NIF de una
@@ -3168,8 +3632,48 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.combo_filtro_mes.setCurrentIndex(indice)
         self.combo_filtro_mes.blockSignals(False)
 
+    def _motivos_fila(self, registro) -> tuple:
+        """Los motivos (títulos cortos) por los que una línea está pendiente:
+        lo ya revisado o corregido no cuenta."""
+        if registro.presentacion not in PENDIENTES:
+            return ()
+        return motivos.de_mensajes(registro.mensajes, MENSAJES_DE_ESTADO)
+
+    def _actualizar_combo_motivos(self, por_fila) -> None:
+        """Los motivos que hay ahora en el lote, con cuántas líneas cada uno.
+
+        El elegido se conserva aunque ya no quede ninguna («0 · …»): al
+        marcarlas revisadas se ve que se han acabado, sin que el filtro se
+        quite solo y vuelva a salir el lote entero."""
+        actual = self.combo_filtro_motivo.currentData()
+        cuentas = motivos.recuento(por_fila)
+        if actual and actual not in dict(cuentas):
+            cuentas.append((actual, 0))
+        opciones = [(f"{n} · {titulo}", titulo) for titulo, n in cuentas]
+        combo = self.combo_filtro_motivo
+        ya = [(combo.itemText(i), combo.itemData(i))
+              for i in range(1, combo.count())]
+        if ya == opciones:
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(TODOS_LOS_MOTIVOS, None)
+        for texto, dato in opciones:
+            combo.addItem(texto, dato)
+        combo.setCurrentIndex(max(0, combo.findData(actual)) if actual else 0)
+        combo.blockSignals(False)
+        # La lista, tan ancha como su motivo más largo (el desplegable
+        # cerrado no se ensancha: movería los demás filtros).
+        medida = combo.fontMetrics()
+        combo.view().setMinimumWidth(
+            max(medida.horizontalAdvance(texto) for texto, _ in
+                [(TODOS_LOS_MOTIVOS, None), *opciones]) + 36)
+
     def _aplicar_filtro(self) -> None:
         self._actualizar_combo_meses()
+        motivos_fila = [self._motivos_fila(registro) for registro in self.filas]
+        self._actualizar_combo_motivos(motivos_fila)
+        motivo = self.combo_filtro_motivo.currentData()
         mes = self.combo_filtro_mes.currentData()
         opcion = self.combo_filtro_estado.currentIndex()
         bloque = self.combo_filtro_bloque.currentText()
@@ -3195,6 +3699,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             if tipo != "todos" and self._tipo_fila(fila) != tipo:
                 visible = False
             if visible and not en_el_mes(self.filas[fila].factura, mes):
+                visible = False
+            if visible and motivo and motivo not in motivos_fila[fila]:
                 visible = False
             if bloque != TODOS_LOS_BLOQUES and self.filas[fila]["bloque"] != bloque:
                 visible = False
@@ -3229,6 +3735,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _hay_filtro_activo(self) -> bool:
         return bool(
             self.combo_filtro_estado.currentIndex()
+            or self.combo_filtro_motivo.currentData() is not None
             or self.combo_filtro_mes.currentData() is not None
             or not self.botones_tipo["todos"].isChecked()
             or self.combo_filtro_bloque.currentText() != TODOS_LOS_BLOQUES
@@ -3281,17 +3788,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
     def _limpiar_filtros(self):
         for control in (self.txt_buscar, self.combo_filtro_estado,
                         self.combo_filtro_bloque, self.combo_filtro_registro,
-                        self.combo_filtro_mes):
+                        self.combo_filtro_mes, self.combo_filtro_motivo):
             control.blockSignals(True)
         self.txt_buscar.clear()
         self.combo_filtro_estado.setCurrentIndex(0)
+        self.combo_filtro_motivo.setCurrentIndex(0)
         self.combo_filtro_mes.setCurrentIndex(0)
         self.combo_filtro_bloque.setCurrentIndex(0)
         self.combo_filtro_registro.setCurrentIndex(0)
         self.botones_tipo["todos"].setChecked(True)
         for control in (self.txt_buscar, self.combo_filtro_estado,
                         self.combo_filtro_bloque, self.combo_filtro_registro,
-                        self.combo_filtro_mes):
+                        self.combo_filtro_mes, self.combo_filtro_motivo):
             control.blockSignals(False)
         self._aplicar_filtro()
 
@@ -3308,6 +3816,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._avisar(f"Este {self._motivo_por_el_total()}: ya registra "
                          "todas sus compras por el total.", INFO)
             return
+        seleccionadas, dejadas = self._solo_del_motivo_filtrado(seleccionadas)
+        if not seleccionadas:
+            self._avisar(self._texto_dejadas(dejadas, "Ninguna por el total"),
+                         AVISO)
+            return
         del_documento = self._filas_de_los_documentos(seleccionadas)
         fuentes = []
         for fila in del_documento:
@@ -3318,8 +3831,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 if not any(f is x for x in fuentes):
                     fuentes.append(f)
         if not fuentes:
-            self._avisar("Solo los gastos se registran por el total: una "
-                         "venta lleva siempre su IVA.", AVISO)
+            self._avisar("Solo los gastos se registran por el total: un "
+                         "ingreso lleva siempre su IVA.", AVISO)
             return
         poner = not all(getattr(f, "no_deducible", False) for f in fuentes)
 
@@ -3337,8 +3850,39 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if exportadas:
             texto += (" OJO: ya estaba exportada a Aplifisa con el desglose "
                       "anterior: corríjala allí también.")
-        self._avisar(texto, AVISO if exportadas else EXITO,
+        if dejadas:
+            texto = self._texto_dejadas(dejadas, texto.rstrip("."))
+        self._avisar(texto, AVISO if exportadas or dejadas else EXITO,
                      deshacer=lambda: aplicar(not poner))
+
+    def _solo_del_motivo_filtrado(self, seleccionadas) -> tuple:
+        """Con el filtro por motivo puesto y varias filas seleccionadas
+        (Ctrl+A), solo se da salida a las que no tienen MÁS avisos que ese:
+        una con «sin NIF del cliente» y además «el total no cuadra» se
+        confirmaba entera sin haber mirado lo segundo. Devuelve (las que sí,
+        cuántas se dejan). Una fila sola se marca como siempre: es la que la
+        persona tiene delante, con todos sus avisos a la vista."""
+        motivo = self.combo_filtro_motivo.currentData()
+        if motivo is None or len(seleccionadas) < 2:
+            return list(seleccionadas), 0
+        marcar, dejadas = [], 0
+        for fila in seleccionadas:
+            otros = {titulo
+                     for r in self._filas_de_los_documentos([fila])
+                     for titulo in self._motivos_fila(self.filas[r])} - {motivo}
+            if otros:
+                dejadas += 1
+            else:
+                marcar.append(fila)
+        return marcar, dejadas
+
+    @staticmethod
+    def _texto_dejadas(dejadas: int, hecho: str) -> str:
+        return (f"{hecho}; {dejadas} "
+                + ("tienen" if dejadas != 1 else "tiene")
+                + " además otros avisos y se "
+                + ("han" if dejadas != 1 else "ha") + " dejado: "
+                + ("mírelas una a una." if dejadas != 1 else "mírela aparte."))
 
     def _filas_seleccionadas(self) -> list[int]:
         """Las filas seleccionadas QUE SE VEN. Con un filtro o una búsqueda
@@ -3361,6 +3905,13 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if not seleccionadas:
             self._avisar("Seleccione una o varias filas ámbar.", AVISO)
             return None
+        dejadas = 0
+        if filas is None:
+            seleccionadas, dejadas = self._solo_del_motivo_filtrado(seleccionadas)
+            if not seleccionadas:
+                self._avisar(self._texto_dejadas(dejadas, "Ninguna revisada"),
+                             AVISO)
+                return None
         filas = self._filas_de_los_documentos(seleccionadas)
         confirmadas = []
         for fila in filas:
@@ -3390,6 +3941,10 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         if confirmadas:
             texto = (f"{len(confirmadas)} línea(s) revisada(s): ya pueden "
                      "exportarse.")
+            if dejadas:
+                texto = self._texto_dejadas(
+                    dejadas, f"{len(confirmadas)} revisada"
+                    + ("s" if len(confirmadas) != 1 else ""))
             self.lbl_estado.setText(texto)
 
             def deshacer():
@@ -3402,7 +3957,8 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 self._revalidar_todo()
                 self._avisar("Revisión deshecha: vuelven a estar pendientes.",
                              INFO)
-            self._avisar(texto, EXITO, deshacer=deshacer)
+            self._avisar(texto, AVISO if dejadas else EXITO,
+                         deshacer=deshacer)
             return deshacer
         if ya_corregidas:
             self._avisar("Ya cuenta como revisada (corregida a mano): puede "
@@ -3514,6 +4070,11 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             self._insertar_fila(registro, min(borrada.get("posicion", len(self.filas)),
                                               len(self.filas)))
         cantidad = len(self._ultimo_borrado)
+        vuelven = {id(borrada["registro"]) for borrada in self._ultimo_borrado}
+        self._fuera_de_otro_anio = [
+            x for x in getattr(self, "_fuera_de_otro_anio", [])
+            if id(x["registro"]) not in vuelven]
+        self._pintar_recuperar_otro_anio()
         self._ultimo_borrado = []
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)

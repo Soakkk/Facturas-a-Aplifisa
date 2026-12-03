@@ -29,7 +29,7 @@ from .conceptos import (
 from .extraccion import _num
 from .modelo import Factura
 from .sanear_lectura import _cuota_que_cuadra, _sumar, aviso_saneado
-from .validacion import fecha_de, normalizar_fecha, quitar_prefijo_es, validar_nif
+from .validacion import fecha_de, normalizar_fecha, normalizar_fecha_operacion, quitar_prefijo_es, validar_nif
 from .texto import limpiar, reparar, tiene_invisibles, visible
 
 
@@ -565,13 +565,13 @@ def construir(datos: dict, cliente_nif: str, cliente_nombre: str = "",
         if es_emisor and not es_receptor:
             tipo, nombre, nif = "venta", r_nom, datos.get("receptor_nif")
             if not e_nif:
-                aviso = "El cliente figura como emisor sin NIF: confirma si es venta o gasto."
+                aviso = "El cliente figura como emisor sin NIF: confirma si es ingreso o gasto."
         elif es_receptor and not es_emisor:
             tipo, nombre, nif = "gasto", e_nom, datos.get("emisor_nif")
         else:
             # No se identifica con claridad -> asumir gasto y avisar.
             tipo, nombre, nif = "gasto", e_nom, datos.get("emisor_nif")
-            aviso = "Rol emisor/destinatario dudoso: revisa si es gasto o venta."
+            aviso = "Rol emisor/destinatario dudoso: revisa si es gasto o ingreso."
 
     # Un nombre coincidente no confirma un NIF explícito de otra persona.
     for rol, nom, leido in (("emisor", e_nom, e_nif),
@@ -633,7 +633,8 @@ def construir(datos: dict, cliente_nif: str, cliente_nombre: str = "",
         documento_id=uuid4().hex,
         num_factura=acotar_numero(datos.get("num_factura")) or None,
         fecha=normalizar_fecha(datos.get("fecha")) or None,
-        fecha_operacion=normalizar_fecha(datos.get("fecha_operacion")) or None,
+        fecha_operacion=normalizar_fecha_operacion(
+            datos.get("fecha_operacion")) or None,
         nombre=acotar_nombre(nombre) or None,
         # El NIF, siempre limpio: el mismo proveedor viene unas veces
         # "A-82018474" y otras "A82018474", y con el guion se contaba como otro

@@ -1,8 +1,9 @@
 """Lo poco que hay que decir antes de escanear.
 
-Ni eso hace falta: si no se pone cliente, el PDF nace en "Sin identificar" y se
-muda solo a la carpeta del cliente en cuanto el programa lo averigua por el NIF
-que se repite en las facturas.
+El cliente no se pregunta: el PDF nace en "Sin identificar" y se muda solo a
+la carpeta del cliente en cuanto el programa lo averigua por el NIF que se
+repite en las facturas. (Hasta la 1.26.4 había un campo «Cliente» que no se
+usaba para nada: el PDF se guardaba igual sin identificar.)
 
 El tipo es SOLO para archivar y nombrar: cada factura la sigue clasificando el
 programa por el NIF (una venta colada en un taco de gastos se detecta igual).
@@ -48,7 +49,9 @@ CALIDADES = [
 
 class DialogoEscaneo(QDialog):
     def __init__(self, escaneres: List[Tuple[str, str]], clientes: List[str],
-                 parent=None):
+                 parent=None, tipo: str = "gastos"):
+        """`tipo`: el que se propone («gastos» o «ingresos»). `clientes` ya
+        no se usa (se conserva por quien llame con él)."""
         super().__init__(parent)
         self.setWindowTitle("Escanear facturas")
         self.setMinimumWidth(470)
@@ -63,21 +66,15 @@ class DialogoEscaneo(QDialog):
             self.combo_escaner.setCurrentIndex(i)
         formulario.addRow("Escáner:", self.combo_escaner)
 
-        self.combo_cliente = QComboBox()
-        self.combo_cliente.setEditable(True)
-        self.combo_cliente.addItems(clientes)
-        self.combo_cliente.setCurrentText("")
-        self.combo_cliente.lineEdit().setPlaceholderText(
-            "Déjelo vacío y lo detecta el programa")
-        self.combo_cliente.setToolTip(
-            "Si lo deja vacío, el PDF se guarda como «Sin identificar» y se "
-            "muda solo a la carpeta del cliente cuando el programa lo detecta "
-            "por el NIF de las facturas.")
-        formulario.addRow("Cliente:", self.combo_cliente)
-
         self.combo_tipo = QComboBox()
         self.combo_tipo.addItem("Gastos", "gastos")
         self.combo_tipo.addItem("Ingresos", "ingresos")
+        self._elegir(self.combo_tipo, tipo)
+        self.combo_tipo.setToolTip(
+            "Lo que trae el taco. Tras un taco de gastos se proponen los "
+            "ingresos del mismo cliente (y al revés). Cada factura la "
+            "clasifica el programa por el NIF: si el taco no es de lo que "
+            "dice aquí, se avisa.")
         formulario.addRow("Tipo:", self.combo_tipo)
 
         self.combo_color = QComboBox()
@@ -127,11 +124,10 @@ class DialogoEscaneo(QDialog):
 
         carpeta = ajustes.leer("carpeta_escaneos", carpeta_por_defecto())
         aviso = QLabel(
-            f"El PDF se guardará en "
-            f"{os.path.join(carpeta, '<CLIENTE>', '<EJERCICIO>', '<Gastos o Ingresos>')} "
-            f"con el nombre CLIENTE_tipo_fecha.pdf y entrará solo en el lote.\n"
-            f"Sin cliente, se guarda como «Sin identificar» y se coloca solo "
-            f"cuando el programa averigüe de quién es.")
+            f"El cliente no hay que decirlo: el programa lo averigua por el "
+            f"NIF de las facturas. El PDF entra solo en el lote y se guarda en "
+            f"{os.path.join(carpeta, '<CLIENTE>', '<EJERCICIO>', '<Gastos o Ingresos>')}"
+            f". Si no se sabe de quién es, queda en «Sin identificar».")
         aviso.setObjectName("textoSuave")
         aviso.setWordWrap(True)
         raiz.addWidget(aviso)
@@ -156,7 +152,8 @@ class DialogoEscaneo(QDialog):
     def valores(self) -> dict:
         return {
             "device_id": self.combo_escaner.currentData() or "",
-            "cliente": self.combo_cliente.currentText().strip(),
+            # Ya no se pregunta (el programa lo averigua); la clave sigue.
+            "cliente": "",
             "tipo": self.combo_tipo.currentData(),
             "alimentador": self.chk_alimentador.isChecked(),
             "duplex": self.chk_duplex.isChecked(),

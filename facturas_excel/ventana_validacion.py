@@ -18,12 +18,13 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QPageLayout, QPageSize, QPdfWriter, QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QHeaderView, QMenu, QTableWidgetItem,
+    QApplication, QFileDialog, QHeaderView, QMenu, QMessageBox,
+    QTableWidgetItem,
 )
 
 from facturas_excel import ajustes, fiscal, historial, registro_facturas
 from facturas_excel.rutas import escritorio
-from facturas_excel.banda_avisos import AVISO
+from facturas_excel.banda_avisos import AVISO, EXITO
 from facturas_excel.clientes import (
     DESGLOSE, TOTAL, puede_tributar_irpf, regimen_recargo,
 )
@@ -35,7 +36,7 @@ from facturas_excel.estilo import ACCENT_FAINT, INK
 # Totales: lo que vale cero, en gris claro.
 COLOR_CERO = "#9AA9B8"
 from facturas_excel.modelo import Factura
-from facturas_excel.procesar import normaliza_nif
+from facturas_excel.procesar import _es_el_cliente, normaliza_nif
 from facturas_excel.resumen import (
     eur, eur_con_signo, resumir, resumir_por_bloque,
 )
@@ -105,6 +106,13 @@ def aviso_sin_calculados(aviso: str) -> str:
     return sin_cuadre_antiguo(_sin_aviso_ejercicios_antiguo(aviso))
 
 
+# El aviso de procesar.construir cuando ni el NIF ni el nombre dicen quién es
+# el cliente en la factura (con «venta», el texto de antes de la 1.27).
+_ROL_DUDOSO = "Rol emisor/destinatario dudoso"
+_AVISO_ROL_DUDOSO = re.compile(
+    re.escape(_ROL_DUDOSO) + r": revisa si es gasto o (?:venta|ingreso)\.")
+
+
 class ValidacionMixin:
     def _revalidar_fila(self, r):
         if r < 0 or r >= len(self.filas):
@@ -112,7 +120,7 @@ class ValidacionMixin:
         pasada = getattr(self, "_pasada", None) or self._preparar_pasada()
         f = pasada["facturas"][r]
         registro = self.filas[r]
-        res = validar(f)
+        res = validar(f, self._tipo_fila(r))
         estado = res.estado
         msgs = list(res.mensajes)
 
@@ -126,8 +134,10 @@ class ValidacionMixin:
 
         aviso_guardado = aviso_sin_calculados(registro["aviso"])
         registro["aviso"] = aviso_guardado
-        if aviso_guardado:
-            msgs.append(aviso_guardado)
+        # Lo que se enseña; lo guardado no se toca (ver _sin_rol_repetido).
+        aviso_visible = self._sin_rol_repetido(r, f, aviso_guardado)
+        if aviso_visible:
+            msgs.append(aviso_visible)
             if estado == OK:
                 estado = REVISAR
         aviso_tipo = self._aviso_tipo(r)
@@ -229,6 +239,27 @@ class ValidacionMixin:
         if not getattr(self, "_pasada", None):
             self._resumen()
 
+    def _sin_rol_repetido(self, r: int, f: Factura, aviso: str) -> str:
+        """El aviso guardado, sin «Rol emisor/destinatario dudoso» cuando no
+        hay duda: un tique sin el NIF del cliente, en un taco que la persona
+        dijo que era de GASTOS, emitido por otro (ni su NIF ni su nombre son
+        los del cliente). Es un gasto, y ya lleva su aviso del art. 97 (no
+        trae el NIF del cliente): con los dos, cada tique salía con dos
+        avisos para lo mismo. Sin taco declarado, o si el emisor pudiera ser
+        el cliente, la duda se sigue diciendo."""
+        if _ROL_DUDOSO not in aviso or self._tipo_fila(r) != "gasto" \
+                or not getattr(f, "sin_nif_destinatario", False):
+            return aviso
+        bloque = self.filas[r]["bloque"]
+        declarado = next((b.get("tipo_declarado", "") for b in self._bloques
+                          if b["nombre"] == bloque), "")
+        cliente_nif = normaliza_nif(getattr(self, "_cliente_nif", ""))
+        if declarado != "gastos" or not cliente_nif \
+                or normaliza_nif(f.nif) == cliente_nif \
+                or _es_el_cliente(f.nombre, getattr(self, "_cliente_nombre", "")):
+            return aviso
+        return " ".join(_AVISO_ROL_DUDOSO.sub(" ", aviso).split())
+
     @staticmethod
     def _estilo_presentacion(codigo: str):
         """(texto, color, fondo) de un código de presentación."""
@@ -327,7 +358,20 @@ class ValidacionMixin:
         return ("fila", fila)
 
     def _calcular_ejercicio_lote(self):
-        """Ejercicio de trabajo: el más frecuente, contando facturas únicas."""
+        """Ejercicio de trabajo: el que ha elegido la persona si en el lote
+        hay facturas de ese año; si no, el más frecuente."""
+        ejercicios = self._ejercicios_del_lote()
+        elegido = getattr(self, "_ejercicio_elegido", None)
+        if elegido is not None and elegido not in ejercicios:
+            # Ya no queda ninguna de ese año (se vació el lote, se corrigió
+            # la fecha): la elección no vale para el lote siguiente.
+            elegido = self._ejercicio_elegido = None
+        if elegido is not None:
+            return elegido
+        return ejercicios.most_common(1)[0][0] if ejercicios else None
+
+    def _ejercicios_del_lote(self) -> Counter:
+        """Cuántas facturas (no líneas) hay de cada año."""
         ejercicios = []
         vistas = set()
         for r in range(self.tabla.rowCount()):
@@ -339,8 +383,221 @@ class ValidacionMixin:
             fecha = fecha_de(f.fecha)
             if fecha:
                 ejercicios.append(fecha.year)
-        return (Counter(ejercicios).most_common(1)[0][0]
-                if ejercicios else None)
+        return Counter(ejercicios)
+
+    def _del_ejercicio_del_lote(self, facturas: list) -> list:
+        """Para proponer el trimestre: con el ejercicio elegido a mano, solo
+        cuentan sus facturas (si no, mandaría otra vez el año más frecuente)."""
+        elegido = getattr(self, "_ejercicio_elegido", None)
+        if elegido is None:
+            return facturas
+        return [f for f in facturas
+                if (fecha_de(f.fecha) or date.min).year == elegido] or facturas
+
+    # ---------- el taco de diciembre con facturas de enero ----------
+    def _filas_de_otro_anio(self) -> list[int]:
+        """Las líneas cuya fecha es de un año que no es el del lote."""
+        return [r for r, registro in enumerate(self.filas)
+                if self._aviso_ejercicio(registro.factura)]
+
+    def _facturas_de_otro_anio(self) -> list[tuple]:
+        """(año, nº, nombre, fecha) de cada factura de otro año, una vez."""
+        salida, vistas = [], set()
+        for r in self._filas_de_otro_anio():
+            f = self.filas[r].factura
+            clave = self._clave_factura_para_ejercicio(f, r)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            salida.append((fecha_de(f.fecha).year, f.num_factura or "sin nº",
+                           f.nombre or "sin nombre", f.fecha))
+        return salida
+
+    @staticmethod
+    def _lista_de_otro_anio(facturas, tope: int = 12) -> str:
+        lineas = [f"{numero} · {nombre} · {fecha}"
+                  for _anio, numero, nombre, fecha in facturas[:tope]]
+        if len(facturas) > tope:
+            lineas.append(f"… y {len(facturas) - tope} más")
+        return "\n".join(lineas)
+
+    def _pintar_boton_otro_anio(self) -> None:
+        """El botón del aviso rojo solo está cuando hay facturas de otro año."""
+        if hasattr(self, "btn_otro_anio"):
+            n = len(self._facturas_de_otro_anio())
+            self.btn_otro_anio.setVisible(bool(n))
+            self.btn_otro_anio.setText(
+                f"{n} factura{'s' if n != 1 else ''} de otro año…")
+
+    def _decidir_otro_anio(self) -> bool:
+        """Qué hacer con las facturas de otro año: dejarlas fuera del lote
+        (con Deshacer) o decir que el ejercicio del lote es el suyo.
+
+        En rojo «AÑO DISTINTO» no se pueden confirmar y bloquean Exportar: en
+        el taco de diciembre con dos facturas de enero la única salida era
+        borrarlas una a una. Devuelve si se ha cambiado algo."""
+        otras = self._facturas_de_otro_anio()
+        if not otras:
+            return False
+        ejercicio = self._ejercicio_lote
+        por_anio = Counter(anio for anio, *_ in otras)
+        del_lote = self._ejercicios_del_lote()[ejercicio]
+        n = len(otras)
+        anios = " y ".join(str(a) for a in sorted(por_anio))
+        caja = QMessageBox(self)
+        caja.setIcon(QMessageBox.Warning)
+        caja.setWindowTitle("Facturas de otro año")
+        caja.setText(
+            f"El lote es de {ejercicio} ({del_lote} factura"
+            f"{'s' if del_lote != 1 else ''}), pero "
+            + (f"{n} son de {anios}:" if n > 1 else f"una es de {anios}:"))
+        caja.setInformativeText(
+            self._lista_de_otro_anio(otras)
+            + "\n\nSi la fecha está mal leída, cancele y corríjala en la "
+            "tabla. Si son de verdad de otro año, déjelas fuera de este lote "
+            "(se pueden recuperar con «Deshacer») y páselas con su trimestre.")
+        fuera = caja.addButton(
+            f"Dejar fuera las {n} de {anios}" if n > 1
+            else f"Dejar fuera la de {anios}", QMessageBox.AcceptRole)
+        # Hoy gana el año con más facturas: si el lote es el de enero y las
+        # que se han colado son las de diciembre, se le da la vuelta.
+        cambiar = {caja.addButton(f"El lote es de {anio}", QMessageBox.ActionRole):
+                   anio for anio in sorted(por_anio)}
+        cancelar = caja.addButton("Cancelar", QMessageBox.RejectRole)
+        caja.setDefaultButton(cancelar)
+        caja.exec()
+        pulsado = caja.clickedButton()
+        if pulsado is fuera:
+            self._dejar_fuera_otro_anio()
+            return True
+        if pulsado in cambiar:
+            self._elegir_ejercicio_lote(cambiar[pulsado])
+            return True
+        return False
+
+    def _elegir_ejercicio_lote(self, ejercicio) -> None:
+        """El ejercicio del lote lo dice la persona (None: el más frecuente)."""
+        self._ejercicio_elegido = ejercicio
+        self._revalidar_todo()
+        if ejercicio is not None:
+            self._avisar(f"El ejercicio del lote es {ejercicio}. Las facturas "
+                         "de otro año salen en rojo.", AVISO)
+
+    def _dejar_fuera_otro_anio(self) -> None:
+        """Quita del lote las facturas de otro año (todas sus líneas), como
+        «Eliminar» con las filas seleccionadas, y dice cuáles son para
+        pasarlas con su trimestre. Se recuperan con «Deshacer»."""
+        filas = sorted(self._filas_de_otro_anio(), reverse=True)
+        if not filas:
+            return
+        otras = self._facturas_de_otro_anio()
+        # Qué factura es cada línea, para la lista (una vez por factura).
+        datos, vistas = {}, set()
+        for r in sorted(filas):
+            f = self.filas[r].factura
+            clave = self._clave_factura_para_ejercicio(f, r)
+            if clave not in vistas:
+                vistas.add(clave)
+                datos[r] = (fecha_de(f.fecha).year, f.num_factura or "sin nº",
+                            f.nombre or "sin nombre", f.fecha)
+        self._guardar_muestra_revision()
+        self._invalidar_contraste_registro()
+        self._ultimo_borrado = []
+        bloqueadas = self.tabla.blockSignals(True)
+        try:
+            for fila in filas:
+                registro = self.filas[fila]
+                for fuente in registro.get("fuentes", [registro["factura"]]):
+                    fuente.eliminada = True
+                self._ultimo_borrado.append({
+                    "registro": registro, "tipo": registro.tipo, "posicion": fila})
+                self.tabla.removeRow(fila)
+                self.filas.pop(fila)
+        finally:
+            self.tabla.blockSignals(bloqueadas)
+        self._ultimo_borrado.reverse()
+        # La lista no vive solo en el aviso (que se cierra o lo tapa otro):
+        # se recuerda con el lote, se repite al exportar y al vaciar, y se
+        # pueden recuperar aunque después se elimine otra fila.
+        self._fuera_de_otro_anio = [
+            *getattr(self, "_fuera_de_otro_anio", []),
+            *({**borrada, "dato": datos.get(borrada["posicion"])}
+              for borrada in self._ultimo_borrado)]
+        self._pintar_recuperar_otro_anio()
+        self.btn_deshacer_borrado.setEnabled(True)
+        self.btn_deshacer_borrado.setVisible(True)
+        self._distribuir_herramientas(self.width())
+        self._revalidar_todo()
+        self._aplicar_filtro()
+        self._mostrar_miniatura()
+        n = len(otras)
+        anios = " y ".join(str(a) for a in sorted({anio for anio, *_ in otras}))
+        texto = (f"Fuera del lote {n} factura{'s' if n > 1 else ''} de {anios}, "
+                 "para pasarla" + ("s" if n > 1 else "") + " con su trimestre: "
+                 + "; ".join(f"{numero} · {nombre} · {fecha}"
+                             for _a, numero, nombre, fecha in otras[:6])
+                 + (f"; y {n - 6} más" if n > 6 else "") + ".")
+        self.lbl_estado.setText(texto)
+        # Fijo hasta cerrarlo: es la lista de lo que queda por pasar.
+        self._avisar(texto, AVISO, deshacer=self._recuperar_otro_anio,
+                     segundos=0, del_lote=True)
+
+    def _pintar_recuperar_otro_anio(self) -> None:
+        """«Lote → Recuperar las de otro año», solo mientras las haya."""
+        accion = getattr(self, "act_recuperar_otro_anio", None)
+        if accion is not None:
+            n = sum(1 for x in getattr(self, "_fuera_de_otro_anio", [])
+                    if x.get("dato"))
+            accion.setEnabled(bool(n))
+            accion.setText(f"Recuperar las de otro año ({n})" if n
+                           else "Recuperar las de otro año")
+
+    def _texto_fuera_de_otro_anio(self, fuera=None) -> str:
+        """«Quedan fuera 2 de 2027 para su trimestre: nº · proveedor ·
+        fecha…» (vacío si no se dejó ninguna fuera)."""
+        if fuera is None:
+            fuera = getattr(self, "_fuera_de_otro_anio", [])
+        datos = [x["dato"] for x in fuera if x.get("dato")]
+        if not datos:
+            return ""
+        n = len(datos)
+        anios = " y ".join(str(a) for a in sorted({d[0] for d in datos}))
+        return (f"\nQuedan fuera {n} de {anios} para su trimestre: "
+                + "; ".join(f"{numero} · {nombre} · {fecha}"
+                            for _a, numero, nombre, fecha in datos[:6])
+                + (f"; y {n - 6} más" if n > 6 else "")
+                + " (se recuperan en Lote → Recuperar las de otro año)")
+
+    def _recuperar_otro_anio(self) -> None:
+        """Devuelve al lote las facturas de otro año que se dejaron fuera,
+        aunque después se haya eliminado (o deshecho) otra cosa."""
+        fuera = getattr(self, "_fuera_de_otro_anio", [])
+        if not fuera:
+            return
+        self._invalidar_contraste_registro()
+        for x in sorted(fuera, key=lambda x: x["posicion"]):
+            registro = x["registro"]
+            for fuente in registro.get("fuentes", [registro["factura"]]):
+                fuente.eliminada = False
+            self._insertar_fila(registro, min(x["posicion"], len(self.filas)))
+        vuelven = {id(x["registro"]) for x in fuera}
+        self._fuera_de_otro_anio = []
+        # El «Deshacer» del botón no las vuelve a poner otra vez.
+        self._ultimo_borrado = [b for b in self._ultimo_borrado
+                                if id(b["registro"]) not in vuelven]
+        if not self._ultimo_borrado:
+            self.btn_deshacer_borrado.setEnabled(False)
+            self.btn_deshacer_borrado.setVisible(False)
+        self._pintar_recuperar_otro_anio()
+        self._distribuir_herramientas(self.width())
+        self._revalidar_todo()
+        self._aplicar_filtro()
+        n = sum(1 for x in fuera if x.get("dato"))
+        texto = (f"{n} factura{'s' if n != 1 else ''} de otro año "
+                 f"recuperada{'s' if n != 1 else ''}: vuelve"
+                 f"{'n' if n != 1 else ''} al lote.")
+        self.lbl_estado.setText(texto)
+        self._avisar(texto, EXITO)
 
     def _rectificada_fuera_del_lote(self, f: Factura, tipo: str,
                                     facturas) -> str:
@@ -414,22 +671,137 @@ class ValidacionMixin:
         declarado = next((b.get("tipo_declarado", "") for b in self._bloques
                           if b["nombre"] == bloque), "")
         esperado = {"gastos": "gasto", "ingresos": "venta"}.get(declarado)
-        if esperado and tipo != esperado:
-            return (f"Dijo que este taco era de "
-                    f"{'GASTOS' if esperado == 'gasto' else 'INGRESOS'} y esta "
-                    f"factura sale como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
-                    f"compruebe si está bien")
-        # Sin taco declarado: la que se sale de lo que hace todo su bloque.
         pasada = getattr(self, "_pasada", None)
         if pasada:
             cuenta = pasada["por_bloque"].get(bloque, Counter())
         else:
             cuenta = Counter(self._tipo_fila(i) for i in range(len(self.filas))
                              if self.filas[i]["bloque"] == bloque)
+        if esperado and self._taco_al_reves(cuenta, esperado):
+            # El taco entero se declaró al revés: se dice UNA vez, en la
+            # banda (ver _ofrecer_taco_al_reves), y no en cada una de sus
+            # líneas. Aquí se señala la rara: la que no va con las demás.
+            if tipo != esperado:
+                return ""
+            return ("Casi todo su taco sale como "
+                    f"{'ingresos' if tipo == 'gasto' else 'gastos'} y esta "
+                    f"factura como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
+                    "compruébela")
+        if esperado and tipo != esperado:
+            return (f"Dijo que este taco era de "
+                    f"{'GASTOS' if esperado == 'gasto' else 'INGRESOS'} y esta "
+                    f"factura sale como {'gasto' if tipo == 'gasto' else 'ingreso'}: "
+                    f"compruebe si está bien")
+        # Sin taco declarado: la que se sale de lo que hace todo su bloque.
         if sum(cuenta.values()) >= 5 and cuenta[tipo] == 1:
             return ("Es la única factura de su bloque que sale como "
                     f"{'gasto' if tipo == 'gasto' else 'ingreso'}: compruébela")
         return ""
+
+    @staticmethod
+    def _taco_al_reves(cuenta, esperado: str) -> bool:
+        """Si el taco contradice casi entero (el 80 % o más de sus líneas) lo
+        que se dijo al escanearlo. Con una o dos líneas no se sabe: ahí cada
+        una lleva su aviso, como siempre."""
+        total = sum(cuenta.values())
+        contrarias = total - cuenta[esperado]
+        return total >= 3 and contrarias * 5 >= total * 4
+
+    def _tacos_al_reves(self) -> list:
+        """[(bloque, líneas contrarias, líneas)] de los tacos declarados al
+        revés."""
+        por_bloque = {}
+        for r, registro in enumerate(self.filas):
+            por_bloque.setdefault(registro.bloque, Counter())[self._tipo_fila(r)] += 1
+        salida = []
+        for bloque in self._bloques:
+            esperado = {"gastos": "gasto", "ingresos": "venta"}.get(
+                bloque.get("tipo_declarado", ""))
+            cuenta = por_bloque.get(bloque["nombre"], Counter())
+            if esperado and self._taco_al_reves(cuenta, esperado):
+                total = sum(cuenta.values())
+                salida.append((bloque, total - cuenta[esperado], total))
+        return salida
+
+    def _ofrecer_taco_al_reves(self, *_texto) -> None:
+        """Un solo aviso por taco declarado al revés, con el botón que lo
+        corrige. La banda enseña un aviso cada vez: si está ocupada, se
+        espera a que quede libre (cada revisión del lote lo vuelve a mirar),
+        y un taco se da por avisado cuando la persona cierra su aviso."""
+        if not hasattr(self, "banda") or not self.banda.isHidden() \
+                or getattr(self, "_cerrando", False):
+            return
+        for bloque, contrarias, total in self._tacos_al_reves():
+            if bloque.get("reves_avisado"):
+                continue
+            dicho = bloque["tipo_declarado"]
+            parece = "ingresos" if dicho == "gastos" else "gastos"
+            texto = (f"Este taco parece de {parece.upper()}: se escaneó como "
+                     f"de {dicho} («{bloque['nombre']}»), pero {contrarias} de "
+                     f"sus {total} líneas salen como {parece}.")
+
+            def corregir(bloque=bloque, parece=parece, dicho=dicho):
+                self._declarar_taco(bloque, parece, antes=dicho)
+            corregir.taco_al_reves = bloque
+            self._avisar(texto, AVISO, deshacer=corregir, segundos=0,
+                         boton=f"Sí, es de {parece}", del_lote=True)
+            self._texto_taco_al_reves = (texto, bloque)
+            return
+
+    def _decidir_tacos_al_reves(self) -> bool:
+        """Antes de exportar: un taco que sigue contradiciendo lo que se dijo
+        al escanearlo hay que decidirlo (su aviso de la banda se puede
+        cerrar, o no llegar a verse, y sus líneas no van en ámbar por eso).
+        Haber cerrado el aviso no vale: solo decir que sí. False: no se
+        exporta."""
+        for bloque, contrarias, total in self._tacos_al_reves():
+            dicho = bloque["tipo_declarado"]
+            parece = "ingresos" if dicho == "gastos" else "gastos"
+            caja = QMessageBox(self)
+            caja.setIcon(QMessageBox.Warning)
+            caja.setWindowTitle("Taco declarado al revés")
+            caja.setText(
+                f"El taco «{bloque['nombre']}» se escaneó como {dicho} y "
+                f"{contrarias} de {total} salen como {parece}. "
+                f"¿Es de {parece}?")
+            caja.setInformativeText(
+                "Gasto o ingreso se decide por el NIF del cliente: si el "
+                "cliente del lote no es el de estas facturas, saldrían todas "
+                "al lado contrario. Si no es eso, revise el taco antes de "
+                "exportar.")
+            si = caja.addButton(f"Sí, es de {parece}", QMessageBox.AcceptRole)
+            no = caja.addButton("No, revisar", QMessageBox.RejectRole)
+            caja.setDefaultButton(no)
+            caja.exec()
+            if caja.clickedButton() is not si:
+                return False
+            self._declarar_taco(bloque, parece)
+        return True
+
+    def _taco_avisado(self, texto: str) -> None:
+        """La persona ha cerrado el aviso del taco al revés (o ha pulsado su
+        botón): ya no se repite. Y si queda otro taco igual, va ahora."""
+        dicho, bloque = getattr(self, "_texto_taco_al_reves", ("", None))
+        if bloque is not None and texto == dicho:
+            bloque["reves_avisado"] = True
+            self._texto_taco_al_reves = ("", None)
+        self._ofrecer_taco_al_reves()
+
+    def _declarar_taco(self, bloque, tipo: str, antes: str = "") -> None:
+        """Corrige lo que se dijo al escanear un taco («gastos»/«ingresos»).
+        Las facturas no cambian de lado (eso lo decide el NIF del cliente):
+        cambia con qué se comparan."""
+        bloque["tipo_declarado"] = tipo
+        bloque["reves_avisado"] = True
+        self._revalidar_todo()
+        if not antes:
+            return
+
+        def deshacer():
+            if any(b is bloque for b in self._bloques):
+                self._declarar_taco(bloque, antes)
+        self._avisar(f"El taco «{bloque['nombre']}» queda como de {tipo}.",
+                     EXITO, deshacer=deshacer)
 
     def _cliente_es_transportista(self) -> bool:
         """Detecta la actividad en el nombre fiscal o comercial del emisor."""
@@ -544,10 +916,12 @@ class ValidacionMixin:
         self._timer_muestras.start()
         if hasattr(self, "_timer_sesion"):
             self._timer_sesion.start()
+        self._ofrecer_taco_al_reves()
 
     def _pintar_alerta(self):
         """Banner rojo arriba con las duplicadas y las sustituidas: las dos
         acaban registrando dos veces el mismo gasto si se cuelan."""
+        self._pintar_boton_otro_anio()
         avisos = []
         for r, original in sorted(self._duplicados.items()):
             f = self.filas[r]["factura"]
@@ -625,7 +999,7 @@ class ValidacionMixin:
         revisar, errores = vistas.count(POR_REVISAR), vistas.count(CON_ERROR)
         self.lbl_estado.setText(
             "Lote vacío. Cargue o escanee facturas para empezar." if not vistas else
-            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ventas: {len(vistas) - n_g}  ·  "
+            f"{len(vistas)} líneas  ·  Gastos: {n_g}  ·  Ingresos: {len(vistas) - n_g}  ·  "
             f"Correctas: {len(vistas) - revisar - errores} · Revisar: {revisar} · "
             f"Errores: {errores}")
         self._pintar_resumen()
@@ -818,6 +1192,7 @@ class ValidacionMixin:
         if mes is None:
             return "filtro activo"
         otros = (self.combo_filtro_estado.currentIndex()
+                 or self.combo_filtro_motivo.currentData() is not None
                  or not self.botones_tipo["todos"].isChecked()
                  or self.combo_filtro_bloque.currentText() != TODOS_LOS_BLOQUES
                  or self.txt_buscar.text().strip()

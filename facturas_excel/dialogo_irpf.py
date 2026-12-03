@@ -57,7 +57,7 @@ class DialogoIrpf(QDialog):
         raiz.addWidget(detalle)
 
         nota = QLabel("Se recuerda para este cliente. Se puede cambiar cuando "
-                      "quiera en Configuración → Régimen de IRPF de este "
+                      "quiera en el menú Cliente → Régimen de IRPF de este "
                       "cliente.")
         nota.setObjectName("textoSuave")
         nota.setWordWrap(True)

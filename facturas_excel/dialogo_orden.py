@@ -66,7 +66,7 @@ class DialogoOrden(QDialog):
         self.lbl_tipo_operacion.setWordWrap(True)
         self.lbl_tipo_operacion.setToolTip(
             "Depende de si el cliente está en estimación directa. Se cambia en "
-            "Configuración → Régimen de IRPF de este cliente.")
+            "el menú Cliente → Régimen de IRPF de este cliente.")
         self.lbl_tipo_operacion.setVisible(bool(tipo_operacion))
         raiz.addWidget(self.lbl_tipo_operacion)
 

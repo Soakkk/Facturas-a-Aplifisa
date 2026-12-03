@@ -11,6 +11,7 @@ Aquí no se importa Qt: se puede probar y reutilizar sin abrir ventanas.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, List, Optional
 
@@ -81,6 +82,26 @@ def presentacion(estado: str, f: Factura, confirmada: bool,
     if estado == OK:
         return VERIFICADA if getattr(f, "verificacion", "") == "doble" else SIN_VERIFICAR
     return CON_ERROR if estado == ERROR else POR_REVISAR
+
+
+def huella_exportacion(f: Factura, tipo: str) -> str:
+    """Lo que de esta línea va al Excel (sus datos exportables y si es gasto
+    o ingreso), en un texto corto y comparable. Se guarda al exportar: si
+    después se corrige la línea, la huella ya no es la misma."""
+    datos = f.campos_dict()
+    datos.pop("exportada_en_lote", None)
+    texto = repr((tipo, sorted((k, repr(v)) for k, v in datos.items())))
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()[:16]
+
+
+def cambiada_tras_exportar(fila: "Fila") -> bool:
+    """Si la línea se ha editado después de salir en el Excel desde este
+    lote. Sin huella (no se exportó aquí, o es de una sesión de antes de la
+    1.27) no se puede decir que haya cambiado."""
+    f = fila.factura
+    guardada = getattr(f, "huella_exportada", "")
+    return bool(guardada and getattr(f, "exportada_en_lote", "")
+                and guardada != huella_exportacion(f, fila.tipo))
 
 
 @dataclass

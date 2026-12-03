@@ -158,6 +158,9 @@ class Cuadre:
     fuera_programa: int = 0         # facturas guardadas de otras fechas
     fuera_programa_despues: int = 0  # …de ellas, de después del periodo
     sin_fecha: int = 0              # del programa, sin fecha legible
+    # Exportadas del mismo año que el final del periodo y de después de él
+    # (falta el 4T entero en Aplifisa): con ellas no hay «todo bien».
+    despues_exportadas: List[FacturaPrograma] = field(default_factory=list)
     avisos: List[str] = field(default_factory=list)   # lo que impide el «todo bien»
     notas: List[str] = field(default_factory=list)    # para saber, sin impedirlo
 
@@ -174,6 +177,7 @@ class Cuadre:
     @property
     def todo_bien(self) -> bool:
         return (bool(self.lineas) and not self.avisos and not self.sin_fecha
+                and not self.despues_exportadas
                 and all(l.estado == BIEN for l in self.lineas))
 
 
@@ -837,13 +841,29 @@ def _de_base_parecida(x, por_base) -> List:
     return [y for k in (-1, 0, 1) for y in por_base.get((x.tipo, round(x.base) + k), ())]
 
 
+def _hoy() -> date:
+    return date.today()
+
+
+def _fin_de_trimestre(dia: date) -> bool:
+    return dia.month % 3 == 0 and \
+        dia.day == calendar.monthrange(dia.year, dia.month)[1]
+
+
 def cuadrar(programa: List[FacturaPrograma], aplifisa: List[FacturaAplifisa],
-            periodos: Dict[str, Tuple[date, date]]) -> Cuadre:
+            periodos: Dict[str, Tuple[date, date]],
+            deducidos: Optional[Iterable[str]] = None) -> Cuadre:
     """Factura a factura. `periodos`: {tipo: (desde, hasta)} de cada listado
     cargado (gastos con compras, ingresos con ventas). Todas las líneas del
-    listado se comprueban; el periodo dice qué guardadas se reclaman."""
+    listado se comprueban; el periodo dice qué guardadas se reclaman.
+
+    `deducidos`: los tipos cuyo periodo es el que salió del propio listado,
+    sin tocar (None: todos). Solo en esos puede pasar que el periodo se haya
+    quedado corto sin que nadie lo decidiera: ver más abajo."""
     cuadre = Cuadre(periodos=dict(periodos))
     tipos = tuple(periodos)
+    deducidos = set(tipos if deducidos is None else deducidos)
+    hoy = _hoy()
 
     def en_periodo(x) -> bool:
         desde, hasta = periodos[x.tipo]
@@ -906,8 +926,21 @@ def cuadrar(programa: List[FacturaPrograma], aplifisa: List[FacturaAplifisa],
     for p in solo_programa:
         if not en_periodo(p):
             cuadre.fuera_programa += 1
-            if p.dia > periodos[p.tipo][1]:
+            hasta = periodos[p.tipo][1]
+            if p.dia > hasta:
                 cuadre.fuera_programa_despues += 1
+                # Sin «todo bien» solo cuando huele a que falta importar: el
+                # periodo es el que salió del listado (nadie lo ha puesto
+                # así) y ese año ya ha terminado (el listado tendría que
+                # ser el del año entero) o no acaba en fin de trimestre.
+                # Un trimestre cerrado a mitad de año, o un periodo puesto
+                # a mano, es lo que se quería cuadrar: lo de después se dice
+                # en naranja y no quita el verde.
+                if p.exportada and p.dia.year == hasta.year \
+                        and p.tipo in deducidos \
+                        and (hasta.year < hoy.year
+                             or not _fin_de_trimestre(hasta)):
+                    cuadre.despues_exportadas.append(p)
             continue
         pista = ""
         a = min((a for a in _de_base_parecida(p, libres_a_por_base) if _pista(p, a)),
@@ -989,6 +1022,36 @@ def cuadrar(programa: List[FacturaPrograma], aplifisa: List[FacturaAplifisa],
     cuadre.lineas.sort(key=lambda l: (ORDEN_ESTADO.index(l.estado), l.tipo,
                                       (l.programa or l.aplifisa).dia or date.min))
     return cuadre
+
+
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+
+
+def aviso_sin_final_de_anio(cuadre: Cuadre) -> str:
+    """Lo que hay que decir arriba cuando el listado se acaba antes que lo
+    exportado ese año, o "" si no pasa.
+
+    El periodo sale del propio listado: si en Aplifisa no se ha importado el
+    4T, el listado acaba en septiembre, el periodo también, y todo lo de
+    octubre a diciembre quedaba «de fuera del periodo» con un «✓ Todo bien»
+    encima (cierre de 2026). Si esas facturas salieron del programa hacia
+    Aplifisa, tendrían que estar: se pregunta."""
+    facturas = cuadre.despues_exportadas
+    if not facturas:
+        return ""
+    dias = sorted(p.dia for p in facturas)
+    primero, ultimo = dias[0], dias[-1]
+    meses = (_MESES[primero.month - 1] if primero.month == ultimo.month else
+             f"{_MESES[primero.month - 1]} a {_MESES[ultimo.month - 1]}")
+    trimestres = sorted({_trimestre(d) for d in dias})
+    cual = (f"el {trimestres[0]}T" if len(trimestres) == 1 else
+            "los trimestres " + ", ".join(f"{t}T" for t in trimestres))
+    n = len(facturas)
+    return (f"{n} factura{'s' if n > 1 else ''} exportada{'s' if n > 1 else ''} "
+            f"de {meses} de {ultimo.year} no "
+            f"{'están' if n > 1 else 'está'} en el listado de Aplifisa: ¿falta "
+            f"importar {cual} o el listado no es del año entero?")
 
 
 def _sumar(tabla, clave, lado, base, cuota, total) -> None:

@@ -70,6 +70,7 @@ class DialogoCuadre(QDialog):
         self._lote = list(lote or [])
         self._listados = {}            # tipo -> Registro
         self._rutas = {}
+        self._periodo_deducido = {}    # tipo -> (desde, hasta) del listado
         self.cuadre = None
         self._fila_elegida = -1
         raiz = QVBoxLayout(self)
@@ -246,6 +247,9 @@ class DialogoCuadre(QDialog):
             f"{os.path.basename(ruta)}: {registro.facturas} facturas" + aviso)
         self._elegir_cliente_del_listado(registro)
         inicio, fin = cuadre_anual.periodo_de_listado(registro)
+        # El periodo que sale del listado: si nadie lo cambia, el cuadre
+        # sabe que no lo ha elegido una persona.
+        self._periodo_deducido[tipo] = (inicio, fin) if inicio else None
         if inicio:
             self.desde[tipo].setDate(_qdate(inicio))
             self.hasta[tipo].setDate(_qdate(fin))
@@ -290,7 +294,10 @@ class DialogoCuadre(QDialog):
         if self._lote and cuadre_anual.mismo_cliente((nif, nombre), self._cliente_lote):
             programa = cuadre_anual.juntar(
                 programa, cuadre_anual.facturas_del_lote(self._lote))
-        self.cuadre = cuadre_anual.cuadrar(programa, aplifisa, periodos)
+        deducidos = {tipo for tipo, periodo in periodos.items()
+                     if self._periodo_deducido.get(tipo) == periodo}
+        self.cuadre = cuadre_anual.cuadrar(programa, aplifisa, periodos,
+                                           deducidos)
         for registro in self._listados.values():
             otro = cuadre_anual.aviso_de_cliente(registro, (nif, nombre))
             if otro:
@@ -324,6 +331,12 @@ class DialogoCuadre(QDialog):
             partes = [f"<b>{cuenta[e]}</b> {EN_FRASE[e][cuenta[e] > 1]}"
                       for e in ORDEN_ESTADO if cuenta[e]]
             cabecera = f"{periodo.capitalize()}: " + " · ".join(partes) + "."
+        sin_final = cuadre_anual.aviso_sin_final_de_anio(c)
+        if sin_final:
+            # Lo primero y bien claro: sin el 4T en Aplifisa no hay «todo
+            # bien», aunque lo del periodo del listado cuadre entero.
+            cabecera = (f"<b style='color:#B43737'>⚠ {html.escape(sin_final)}</b>"
+                        f"<br>{cabecera}")
         for aviso in c.avisos:
             cabecera += f"<br><span style='color:#B43737'>⚠ {html.escape(aviso)}</span>"
         if c.sin_fecha:
@@ -344,8 +357,9 @@ class DialogoCuadre(QDialog):
                          "(se han comprobado igual). Si pidió a Aplifisa esas fechas, "
                          "cambie el periodo: lo guardado de ellas no se está "
                          "reclamando.</span>")
-        despues = c.fuera_programa_despues
-        antes = c.fuera_programa - despues
+        antes = c.fuera_programa - c.fuera_programa_despues
+        # Las exportadas de después, del mismo año, ya se han dicho arriba.
+        despues = c.fuera_programa_despues - len(c.despues_exportadas)
         if despues:
             # Si Aplifisa no tiene nada del último trimestre pedido, el periodo
             # que sale del listado se queda corto: que se vea.

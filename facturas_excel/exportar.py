@@ -88,7 +88,11 @@ def _valor_celda(campo: str, valor, modo: str):
 
     if campo in ("fecha", "fecha_operacion", "fecha_deduccion"):
         # Siempre dd/mm/aaaa: «2026-03-05» o «05/03/26» podían llegar tal cual.
-        from .validacion import normalizar_fecha
+        from .validacion import normalizar_fecha, normalizar_fecha_operacion
+        if campo == "fecha_operacion":
+            # Un periodo guardado de antes («01/10/2026 - 31/10/2026»): su
+            # último día, como al leerlo hoy.
+            return normalizar_fecha_operacion(str(valor).strip())
         return normalizar_fecha(str(valor).strip())
 
     es_numerico = campo in CAMPOS_IMPORTE or campo in CAMPOS_PORCENTAJE

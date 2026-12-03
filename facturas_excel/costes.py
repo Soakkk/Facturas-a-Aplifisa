@@ -18,8 +18,6 @@ from .rutas import dir_datos
 
 # Tarifas de pago por uso, en DOLARES por millon de tokens (entrada, salida).
 # Revisado el 2026-09-02 en https://ai.google.dev/gemini-api/docs/pricing
-# OJO: 3.6/3.7 Flash estan en precio de lanzamiento hasta el 31/12/2026; a
-# partir del 1/1/2027 pasan a 1,50 / 7,50 (el doble). Repasar la tabla entonces.
 PRECIOS: Dict[str, Tuple[float, float]] = {
     "gemini-3.7-flash": (0.75, 3.75),
     "gemini-3.6-flash": (0.75, 3.75),
@@ -31,12 +29,22 @@ PRECIOS: Dict[str, Tuple[float, float]] = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.0-flash": (0.10, 0.40),
 }
+# Cambios de tarifa con fecha: {modelo: [(desde, (entrada, salida)), ...]}.
+# 3.6/3.7 Flash estan en precio de lanzamiento hasta el 31/12/2026; desde el
+# 1/1/2027 pasan a 1,50 / 7,50 (el doble), segun la misma pagina de Google en
+# esa revision. Va con su fecha para que la campaña de enero no cuente el
+# gasto a mitad de precio sin que nadie toque el programa.
+PRECIOS_DESDE: Dict[str, list] = {
+    "gemini-3.7-flash": [(date(2027, 1, 1), (1.50, 7.50))],
+    "gemini-3.6-flash": [(date(2027, 1, 1), (1.50, 7.50))],
+}
 # gemini-3.8-flash no esta en la tabla a proposito: no se inventa su tarifa.
 # Mientras no se escriba en Configuracion -> Modelos de lectura se estima con
 # PRECIO_DESCONOCIDO y la barra lo indica con «(tarifa estimada)».
-# Modelo que no esta en la tabla: se cobra como el Flash mas caro. Mejor
-# pasarse en la cuenta que quedarse corto y pillarse los dedos con el tope.
-PRECIO_DESCONOCIDO = (0.75, 3.75)
+# Modelo que no esta en la tabla: se cobra como el Flash mas caro, a su
+# tarifa de 2027. Mejor pasarse en la cuenta y que el aviso del tope salte
+# pronto que quedarse corto y pillarse los dedos.
+PRECIO_DESCONOCIDO = (1.50, 7.50)
 
 EUROS_POR_DOLAR = 0.92     # aproximado; se puede afinar en ajustes.json
 TOPE_POR_DEFECTO = 5.0     # euros al mes (el limite que tiene puesto en Google)
@@ -52,14 +60,27 @@ def _normaliza(modelo: str) -> str:
     return str(modelo or "").lower().replace("models/", "").strip()
 
 
-def precio_de(modelo: str) -> Tuple[Tuple[float, float], bool]:
+def tabla_de_precios(dia: Optional[date] = None) -> Dict[str, Tuple[float, float]]:
+    """La tabla del programa tal como vale ese día (hoy, si no se dice)."""
+    dia = dia or date.today()
+    tabla = dict(PRECIOS)
+    for modelo, cambios in PRECIOS_DESDE.items():
+        for desde, precio in sorted(cambios):
+            if dia >= desde:
+                tabla[modelo] = precio
+    return tabla
+
+
+def precio_de(modelo: str,
+              dia: Optional[date] = None) -> Tuple[Tuple[float, float], bool]:
     """(precio entrada, precio salida) y si es una tarifa conocida.
 
     Los nombres reales llevan cola ('gemini-3.7-flash-preview-11-2026'), asi
-    que vale la clave mas larga que encaje por delante.
+    que vale la clave mas larga que encaje por delante. `dia`: la fecha de la
+    lectura (hay tarifas que cambian con el año).
     """
     nombre = _normaliza(modelo)
-    tabla = dict(PRECIOS)
+    tabla = tabla_de_precios(dia)
     # Tarifas escritas por el usuario (Configuracion -> Modelos de lectura):
     # mandan sobre la tabla, para no tener que esperar a una actualizacion
     # cuando Google publica o cambia un precio.
@@ -70,11 +91,28 @@ def precio_de(modelo: str) -> Tuple[Tuple[float, float], bool]:
                 entrada, salida = (float(v) for v in valor)
             except (TypeError, ValueError):
                 continue
-            tabla[_normaliza(clave)] = (entrada, salida)
+            clave = _normaliza(clave)
+            if (entrada, salida) in _precios_de_antes(clave, dia):
+                # Es la de la tabla de ANTES de un cambio con fecha (se
+                # escribió cuando esa era la tarifa): no congela el precio,
+                # vale la tabla de ese día. Una distinta sí manda.
+                continue
+            tabla[clave] = (entrada, salida)
     encajes = [k for k in tabla if nombre.startswith(k)]
     if not encajes:
         return PRECIO_DESCONOCIDO, False
     return tabla[max(encajes, key=len)], True
+
+
+def _precios_de_antes(modelo: str, dia: Optional[date] = None) -> list:
+    """Las tarifas de tabla que ese modelo YA NO tiene ese día (las de antes
+    de cada cambio con fecha ya cumplido)."""
+    dia = dia or date.today()
+    cumplidos = [precio for desde, precio in sorted(PRECIOS_DESDE.get(modelo, []))
+                 if dia >= desde]
+    if not cumplidos or modelo not in PRECIOS:
+        return []
+    return [p for p in [PRECIOS[modelo], *cumplidos[:-1]] if p != cumplidos[-1]]
 
 
 def euros_por_dolar() -> float:
@@ -84,9 +122,10 @@ def euros_por_dolar() -> float:
         return EUROS_POR_DOLAR
 
 
-def coste(modelo: str, tokens_entrada: int, tokens_salida: int) -> float:
-    """Lo que cuesta en euros esa llamada."""
-    (p_in, p_out), _ = precio_de(modelo)
+def coste(modelo: str, tokens_entrada: int, tokens_salida: int,
+          dia: Optional[date] = None) -> float:
+    """Lo que cuesta en euros esa llamada (a la tarifa de ese día)."""
+    (p_in, p_out), _ = precio_de(modelo, dia)
     dolares = (tokens_entrada or 0) / 1e6 * p_in + (tokens_salida or 0) / 1e6 * p_out
     return round(dolares * euros_por_dolar(), 6)
 
@@ -112,7 +151,9 @@ def mes(dia: Optional[date] = None) -> str:
 def registrar(modelo: str, tokens_entrada: int, tokens_salida: int,
               facturas: int = 1, dia: Optional[date] = None) -> float:
     """Anota el gasto del mes y devuelve lo que ha costado esa llamada."""
-    importe = coste(modelo, tokens_entrada, tokens_salida)
+    importe = coste(modelo, tokens_entrada, tokens_salida, dia)
+    estimado = not precio_de(modelo, dia)[1]
+
     def sumar(ficha):
         ficha = dict(ficha or {"facturas": 0, "tokens_entrada": 0,
                                "tokens_salida": 0, "coste": 0.0})
@@ -120,6 +161,10 @@ def registrar(modelo: str, tokens_entrada: int, tokens_salida: int,
         ficha["tokens_entrada"] = ficha.get("tokens_entrada", 0) + (tokens_entrada or 0)
         ficha["tokens_salida"] = ficha.get("tokens_salida", 0) + (tokens_salida or 0)
         ficha["coste"] = round(ficha.get("coste", 0.0) + importe, 6)
+        if estimado:
+            # De un modelo sin tarifa conocida: contado por lo alto.
+            ficha["coste_estimado"] = round(
+                ficha.get("coste_estimado", 0.0) + importe, 6)
         ficha["ultimo_modelo"] = _normaliza(modelo)
         return ficha
     try:
@@ -137,6 +182,13 @@ def gasto_del_mes(dia: Optional[date] = None) -> float:
 
 def facturas_del_mes(dia: Optional[date] = None) -> int:
     return int(_leer().get("meses", {}).get(mes(dia), {}).get("facturas", 0))
+
+
+def estimado_del_mes(dia: Optional[date] = None) -> float:
+    """La parte del gasto del mes que es de modelos sin tarifa conocida
+    (contada por lo alto, con PRECIO_DESCONOCIDO)."""
+    return round(_leer().get("meses", {}).get(mes(dia), {})
+                 .get("coste_estimado", 0.0), 6)
 
 
 def tope() -> float:
@@ -179,13 +231,24 @@ def resumen(modelo: str = "", coste_lote: float = 0.0) -> str:
 def aviso_tope() -> str:
     """Aviso cuando el gasto del mes se acerca al tope (vacio si va sobrado)."""
     pct = porcentaje_gastado()
+    # Lo que se dice tiene que ser verdad: este tope solo avisa (el programa
+    # sigue leyendo), y con un modelo sin tarifa conocida la cuenta va por
+    # lo alto, así que puede no haberse llegado.
+    estimado = estimado_del_mes()
+    por_lo_alto = (
+        f" De eso, {_eur(estimado)} son de un modelo sin tarifa conocida, "
+        "contados por lo alto: es una estimación y el gasto real puede ser "
+        "menor (escriba su tarifa en Configuración → Modelos de lectura)."
+        if estimado else "")
     if pct >= 100:
-        return (f"Ha superado el tope de gasto del mes ({_eur(tope())}). "
-                f"Lleva {_eur(gasto_del_mes())}. Si Google tiene ese mismo "
-                f"límite, las próximas facturas fallarán.")
+        return (f"Según la cuenta del programa ha superado el tope de gasto "
+                f"del mes ({_eur(tope())}): lleva {_eur(gasto_del_mes())}."
+                + por_lo_alto + " El programa sigue leyendo: este tope solo "
+                "avisa. Lo que de verdad lleva gastado, y el límite que tenga "
+                "puesto allí, se ven en la consola de Google.")
     if pct >= 80:
         return (f"Lleva gastado el {pct:.0f} % del tope del mes "
-                f"({_eur(gasto_del_mes())} de {_eur(tope())}).")
+                f"({_eur(gasto_del_mes())} de {_eur(tope())})." + por_lo_alto)
     return ""
 
 

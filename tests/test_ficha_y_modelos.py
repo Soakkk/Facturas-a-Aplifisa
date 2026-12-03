@@ -104,3 +104,22 @@ def test_dialogo_de_modelos_guarda_y_no_admite_alias():
     from facturas_excel import costes
     assert costes.precio_de("gemini-3.8-flash") == ((1.0, 5.0), True)
     assert ajustes.leer("modelo_principal") == "gemini-3.8-flash"
+
+
+def test_el_dialogo_deja_poner_precio_a_un_modelo_que_el_programa_no_conoce():
+    from facturas_excel import costes
+    ajustes.guardar("modelo_principal", "gemini-4.0-flash")
+    try:
+        d = DialogoModelos()
+        assert "gemini-4.0-flash" in d.tarifas       # antes no había dónde
+        assert "(tarifa estimada)" in costes.resumen("gemini-4.0-flash")
+        d.tarifas["gemini-4.0-flash"][0].setValue(2.0)
+        d.tarifas["gemini-4.0-flash"][1].setValue(9.0)
+        # El cambio de 2027 de la tabla se dice en el propio campo.
+        assert "01/01/2027" in d.tarifas["gemini-3.7-flash"][0].toolTip()
+        d.guardar()
+        assert costes.precio_de("gemini-4.0-flash") == ((2.0, 9.0), True)
+        assert "(tarifa estimada)" not in costes.resumen("gemini-4.0-flash")
+    finally:
+        ajustes.guardar("modelo_principal", "gemini-3.8-flash")
+        ajustes.guardar("precios_modelos", {})
