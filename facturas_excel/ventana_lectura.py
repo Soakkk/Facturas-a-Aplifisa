@@ -269,6 +269,7 @@ class LecturaMixin:
             self.worker = Worker(self._rutas_actuales, api_key)
             self._seguir_lectura(self.worker)
             self.worker.start()
+            self._vigilar_espera()
         finally:
             self._iniciando_cola = False
 
@@ -828,6 +829,50 @@ class LecturaMixin:
         bloque = self._cola_completados + 1
         self.lbl_estado.setText(
             f"Cola {bloque}/{self._cola_total} · páginas {actual}/{total}")
+        self._decir_espera()
+
+    # ------------------------------------------- a qué se está esperando
+    def _vigilar_espera(self) -> None:
+        """Mientras se lee, cada segundo se mira si alguna hoja lleva mucho
+        esperando a Gemini (o Google ha pedido una pausa) para decirlo en la
+        barra: sin esto eran minutos con la pantalla quieta."""
+        try:
+            reloj = getattr(self, "_reloj_espera", None)
+            if reloj is None:
+                reloj = self._reloj_espera = QTimer(self)
+                reloj.setInterval(1000)
+                reloj.timeout.connect(self._decir_espera)
+            reloj.start()
+        except Exception:
+            pass                # es un aviso: no puede estorbar a la lectura
+
+    def _decir_espera(self) -> None:
+        """Añade a la barra de estado a qué se espera, y lo quita al acabar."""
+        try:
+            leyendo = (not self._cerrando and self._lectura_en_curso()
+                       and not self._lectura_descartada(self._elemento_cola_actual))
+            espera = getattr(self.worker, "espera", None) if leyendo else None
+            texto = espera.texto() if espera is not None else ""
+            dicho = getattr(self, "_espera_dicha", "")
+            actual = self.lbl_estado.text()
+            # Lo que ponía la barra antes de añadirle la espera (si alguien
+            # ha escrito otra cosa mientras, manda lo nuevo).
+            base = getattr(self, "_espera_base", "") \
+                if dicho and actual == dicho else actual
+            if texto:
+                self._espera_base = base
+                self._espera_dicha = f"{base} · {texto}" if base else texto
+                self.lbl_estado.setText(self._espera_dicha)
+            elif dicho:
+                self._espera_dicha = ""
+                if actual == dicho:
+                    self.lbl_estado.setText(base)
+            if not leyendo:
+                reloj = getattr(self, "_reloj_espera", None)
+                if reloj is not None:
+                    reloj.stop()
+        except Exception:
+            pass
 
     def _capturar_original_aparte(self, ruta) -> Future | None:
         """Guarda el original en las muestras en un hilo aparte (en orden).

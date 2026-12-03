@@ -55,6 +55,10 @@ class Worker(QThread):
         # Cuánto ha tardado el bloque y en qué (ver tiempos.py); None hasta
         # que acaba.
         self.tiempos = None
+        # A qué se está esperando ahora mismo (una hoja que Gemini no
+        # contesta, una pausa que pide Google): la ventana lo consulta con
+        # un reloj para decirlo en la barra de estado.
+        self.espera = tiempos.Espera()
 
     def cancelar(self) -> None:
         """Al cerrar el programa (o vaciar el lote): no se dibujan más hojas,
@@ -91,6 +95,10 @@ class Worker(QThread):
                 raise ValueError("No se encontraron páginas o imágenes compatibles.")
             extractor = Extractor(self.api_key)
             self._extractor = extractor
+            try:
+                extractor.espera = self.espera
+            except Exception:
+                pass            # solo es para la barra de estado
             if self._cancelado.is_set():        # se cerró mientras se contaban
                 self.cancelar()
             total = len(hojas)

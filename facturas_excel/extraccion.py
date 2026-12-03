@@ -21,6 +21,7 @@ from typing import List, Optional
 from google import genai
 from google.genai import types
 
+from . import tiempos
 from .validacion import importe_posible
 
 # Modelos de lectura (septiembre de 2026).
@@ -436,6 +437,33 @@ class Extractor:
         # o JSON roto): son esperas que nadie ve; van a lecturas.log.
         self.reintentos: dict = {}
         self._cerrojo_reintentos = threading.Lock()
+        # Para que la barra de estado diga a qué se está esperando (ver
+        # tiempos.Espera): lo pone quien lee (hilos.Worker). Cada hilo sabe
+        # qué hoja lleva y por qué la repite (`_de_este_hilo`).
+        self.espera = None
+        self._de_este_hilo = threading.local()
+
+    def _apuntar_espera(self, accion: str, *datos):
+        """Avisa a la barra de estado. Es cosmético: nunca estorba a leer."""
+        try:
+            espera = self.espera
+            if espera is None:
+                return None
+            if accion == "empieza":
+                hilo = self._de_este_hilo
+                return espera.empieza(getattr(hilo, "pagina", 0),
+                                      getattr(hilo, "motivo", ""),
+                                      getattr(hilo, "respaldo", False))
+            return getattr(espera, accion)(*datos)
+        except Exception:
+            return None
+
+    def _anotar_hilo(self, **datos) -> None:
+        try:
+            for nombre, valor in datos.items():
+                setattr(self._de_este_hilo, nombre, valor)
+        except Exception:
+            pass
 
     def _contar_reintento(self, clase: str) -> None:
         with self._cerrojo_reintentos:
@@ -466,6 +494,7 @@ class Extractor:
             if self.cancelado.is_set():
                 raise DemasiadasPeticiones(
                     "No leída: se cerró el programa mientras se leía.")
+            ficha = self._apuntar_espera("empieza")
             try:
                 return self.client.models.generate_content(
                     model=modelo,
@@ -484,7 +513,12 @@ class Extractor:
                         "más tarde.")
                     raise DemasiadasPeticiones(self._sin_cuota) from e
                 self._contar_reintento("429")
-                self._pausar(_segundos_de_espera(e, vez))
+                segundos = _segundos_de_espera(e, vez)
+                self._pausar(segundos)
+                self._apuntar_espera("pausa", segundos)
+            finally:
+                if ficha is not None:
+                    self._apuntar_espera("acaba", ficha)
 
     # ------------------------------------------------------------ llamadas
     def _config(self, tope: Optional[int] = None):
@@ -505,6 +539,7 @@ class Extractor:
     def _llamar(self, modelo: str, img: bytes, tope: Optional[int] = None):
         """Una respuesta de ese modelo, con reintentos solo ante saturacion."""
         ultimo = None
+        self._anotar_hilo(motivo="")
         for intento in range(3):
             try:
                 return self._pedir(modelo, img, tope)
@@ -531,6 +566,7 @@ class Extractor:
                     # colgarse, esta pagina se marca y el lote sigue.
                     self._contar_reintento("timeout")
                     if intento == 0:
+                        self._anotar_hilo(motivo=tiempos.SEGUNDO_INTENTO)
                         continue
                     raise TiempoAgotado(
                         f"Gemini no contestó en {TIEMPO_LIMITE} segundos "
@@ -540,6 +576,7 @@ class Extractor:
                     if intento < 2:
                         # Tras el último intento no se espera: no hay otro
                         # (eran 6 segundos parados por hoja para nada).
+                        self._anotar_hilo(motivo=tiempos.SATURADO)
                         time.sleep(2 * (intento + 1))
                     continue
                 raise
@@ -565,6 +602,7 @@ class Extractor:
         consumos = []
         ultimo_texto = ""
         tope = None
+        self._anotar_hilo(pagina=pagina)
         for _ in range(3):  # Gemini a veces emite JSON invalido; reintentar
             try:
                 resp = self._llamar(modelo, img, tope)
@@ -594,7 +632,10 @@ class Extractor:
         disponibles = self._disponibles()[empezar_por:]
         ultimo = None
         consumos = []
-        for modelo in disponibles:
+        for orden, modelo in enumerate(disponibles):
+            # Si el primero no la ha leído, la barra dice que se prueba con
+            # el de respaldo (ver tiempos.Espera).
+            self._anotar_hilo(respaldo=orden > 0)
             try:
                 datos, real, gastado = self._leer_con(modelo, img, pagina)
                 return datos, real, consumos + gastado
@@ -615,6 +656,7 @@ class Extractor:
         disponibles = self._disponibles()
         modo = self.modo_doble if len(disponibles) >= 2 else DOBLE_NO
         consumos: list = []
+        self._anotar_hilo(respaldo=False)
 
         if modo == DOBLE_SIEMPRE:
             from concurrent.futures import ThreadPoolExecutor
@@ -655,6 +697,7 @@ class Extractor:
             if modo == DOBLE_DUDOSAS and es_dudosa(crudo):
                 otro = next((m for m in self._disponibles() if m != self._base(m1)), None)
                 if otro:
+                    self._anotar_hilo(respaldo=False)   # es la segunda lectura
                     try:
                         d2, m2, gastado = self._leer_con(otro, img, pagina)
                         consumos.extend(gastado)

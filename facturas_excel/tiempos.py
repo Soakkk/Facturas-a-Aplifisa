@@ -26,6 +26,85 @@ SEGUNDOS_LENTO = 15.0
 # Por qué se repite una petición: Google pide esperar (429), está saturado
 # (503), no contesta a tiempo o devuelve una respuesta que no se entiende.
 CLASES_REINTENTO = ("429", "503", "timeout", "json")
+# Mientras se lee: a partir de aquí esperando la respuesta de una hoja, la
+# barra de estado lo dice (lo normal son de 2 a 5 segundos).
+SEGUNDOS_AVISO_ESPERA = 20.0
+# Por qué se está pidiendo otra vez una hoja (ver Espera.empieza).
+SEGUNDO_INTENTO = "segundo intento"
+SATURADO = "saturado"
+
+
+class Espera:
+    """Lo que se está esperando a Gemini AHORA, para decirlo en la barra.
+
+    Sin esto, una hoja que Gemini no contesta eran minutos con la pantalla
+    quieta (90 s, otro intento, el modelo de respaldo…), y una pausa que pide
+    Google (429), hasta un minuto igual de callado. Los hilos que leen apuntan
+    aquí cada petición que sale y cada pausa; la ventana lo consulta con un
+    reloj (`texto`). Es solo para enseñar: nada de la lectura depende de esto.
+    """
+
+    def __init__(self, reloj=time.monotonic):
+        self._reloj = reloj
+        self._cerrojo = threading.Lock()
+        self._pendientes: dict = {}   # ficha -> (inicio, hoja, motivo, respaldo)
+        self._ficha = 0
+        self._pausa_hasta = 0.0
+
+    def empieza(self, hoja: int, motivo: str = "", respaldo: bool = False) -> int:
+        """Sale una petición por esa hoja. `motivo`: por qué se repite (si se
+        repite); `respaldo`: si va al modelo de respaldo porque el principal
+        no la leyó. Devuelve la ficha con la que se dice que ha acabado."""
+        with self._cerrojo:
+            self._ficha += 1
+            self._pendientes[self._ficha] = (
+                self._reloj(), int(hoja or 0), str(motivo or ""), bool(respaldo))
+            return self._ficha
+
+    def acaba(self, ficha: int) -> None:
+        with self._cerrojo:
+            self._pendientes.pop(ficha, None)
+
+    def pausa(self, segundos: float) -> None:
+        """Google pide ir más despacio: todas las hojas esperan esto."""
+        with self._cerrojo:
+            self._pausa_hasta = max(self._pausa_hasta,
+                                    self._reloj() + max(0.0, float(segundos)))
+
+    def texto(self) -> str:
+        """Lo que hay que decir ahora en la barra; «» si todo va normal."""
+        with self._cerrojo:
+            ahora = self._reloj()
+            pausa = self._pausa_hasta - ahora
+            pendientes = sorted(self._pendientes.values())
+        if pausa >= 1:
+            return f"Google pide ir más despacio: pausa de {pausa:.0f} s…"
+        # Lo que hay que contar: lo que se está repitiendo y lo que tarda.
+        raras = [p for p in pendientes
+                 if p[2] or p[3] or ahora - p[0] >= SEGUNDOS_AVISO_ESPERA]
+        if not raras:
+            return ""
+        inicio, hoja, motivo, respaldo = raras[0]      # la que más lleva
+        lleva = f"{max(0.0, ahora - inicio):.0f} s"
+        la_hoja = f"la hoja {hoja}" if hoja else "una hoja"
+        if motivo == SATURADO:
+            texto = (f"Gemini está saturado: se vuelve a pedir {la_hoja}"
+                     + (" al modelo de respaldo" if respaldo else "")
+                     + f" (lleva {lleva})…")
+        elif motivo == SEGUNDO_INTENTO:
+            texto = (f"Gemini no contestó a {la_hoja}: segundo intento"
+                     + (" con el modelo de respaldo" if respaldo else "")
+                     + f" (lleva {lleva})…")
+        elif respaldo:
+            texto = (f"El modelo principal no leyó {la_hoja}: probando con el "
+                     f"modelo de respaldo (lleva {lleva})…")
+        else:
+            texto = (f"Esperando a Gemini: {la_hoja} lleva {lleva} "
+                     "(lo normal son 2-5 s)…")
+        otras = len({p[1] for p in raras} - {hoja})
+        if otras:
+            texto += f" Y {otras} hoja{'s' if otras > 1 else ''} más esperando."
+        return texto
 
 
 class Cronometro:
