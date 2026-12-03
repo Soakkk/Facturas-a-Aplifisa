@@ -11,12 +11,11 @@ icono (`_actualizar_barra_responsiva`); nunca se corta un texto.
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QPushButton, QSizePolicy, QToolButton, QWidget,
 )
 
-from facturas_excel.estilo import DISABLED
 from facturas_excel.ventana_comun import ruta_recurso
 
 ICONO_CINTA = 22
@@ -41,25 +40,6 @@ class BotonCinta(QToolButton):
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
-
-
-def icono_tintado(nombre: str, normal: str, apagado: str, lado: int = 64) -> QIcon:
-    """El icono del repositorio en un color para el botón activo y otro
-    para el apagado (sobre un botón de color lleno, el dibujo va en blanco)."""
-    base = QIcon(ruta_recurso(nombre)).pixmap(lado, lado)
-    icono = QIcon()
-    for modo, color in ((QIcon.Normal, normal), (QIcon.Active, normal),
-                        (QIcon.Selected, normal), (QIcon.Disabled, apagado)):
-        tinta = QPixmap(base.size())
-        tinta.setDevicePixelRatio(base.devicePixelRatio())
-        tinta.fill(Qt.transparent)
-        pintor = QPainter(tinta)
-        pintor.drawPixmap(0, 0, base)
-        pintor.setCompositionMode(QPainter.CompositionMode_SourceIn)
-        pintor.fillRect(tinta.rect(), QColor(color))
-        pintor.end()
-        icono.addPixmap(tinta, modo)
-    return icono
 
 
 def crear_cinta(v) -> None:
@@ -97,11 +77,12 @@ def crear_cinta(v) -> None:
     def separador():
         linea = QFrame()
         linea.setObjectName("separadorCinta")
-        # Una línea fina entre grupos (su color y su alto, en el tema).
-        linea.setFixedWidth(1)
-        accesos.addSpacing(8)
+        # La raya vertical clásica entre grupos (la dibuja Fusion).
+        linea.setFrameShape(QFrame.VLine)
+        linea.setFrameShadow(QFrame.Sunken)
+        accesos.addSpacing(6)
         accesos.addWidget(linea)
-        accesos.addSpacing(8)
+        accesos.addSpacing(6)
 
     # Botones ocultos que usan otras partes (y las pruebas) como gatillo.
     v.btn_revisar_gemini = QPushButton("Revisar Gemini", v)
@@ -166,8 +147,7 @@ def crear_cinta(v) -> None:
         "Exportar a Aplifisa", "export-large.svg", v._exportar_todo,
         "Exporta el lote completo, no solo el resultado de la búsqueda. "
         "(Ctrl+G)", nombre="cintaPrimaria")
-    # La acción final: de color lleno cuando se puede exportar (el dibujo, en
-    # blanco; apagado, en gris).
-    v.btn_gastos.setIcon(icono_tintado("export-large.svg", "#FFFFFF", DISABLED))
+    # La acción final: un botón más de la cinta, apartado a la derecha; sin
+    # nada que exportar, apagado (letra e icono en gris).
     v.btn_gastos.setEnabled(False)
     v.btn_ventas = v.btn_gastos

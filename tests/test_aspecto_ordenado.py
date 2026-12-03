@@ -1,16 +1,21 @@
-"""Repaso visual de la 1.28: filtros y acciones ordenados, sin nada cortado.
+"""Filtros y acciones ordenados, sin nada cortado, y aspecto sobrio.
 
 Se fija lo que se puede fijar sin depender de la letra de cada equipo: que
 ningún control se sale de su panel ni se monta con el de al lado, que
 «Limpiar filtros» solo sale cuando hay filtro, que cada panel tiene un único
-botón de color lleno y que el tema dibuja enteros los desplegables.
+botón principal y que el tema deja a Fusion dibujar los controles.
+
+Todo lo de geometría se pasa también con «letra ancha»: en Windows (Segoe
+UI) los textos ocupan más que con la letra de Linux, y el reparto tiene que
+aguantarlo. Así se ve aquí sin esperar al CI de Windows.
 """
 
 import os
 
 import pytest
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QPushButton
+from PySide6.QtGui import QFont, QPalette
+from PySide6.QtWidgets import QApplication, QComboBox, QStyleOptionButton
 
 from facturas_excel import estilo
 from facturas_excel.app import (
@@ -18,23 +23,35 @@ from facturas_excel.app import (
 )
 from facturas_excel.banda_avisos import AVISO, EXITO
 from facturas_excel.modelo import Factura
-from facturas_excel.ventana_comun import TEXTO_TABLA_VACIA
+from facturas_excel.ventana_comun import TEXTO_TABLA_VACIA, BotonPrincipal
 
 _app = QApplication.instance() or QApplication([])
 
-ANCHOS = (1280, 1419, 1920, 2560)
+ANCHOS = (1280, 1366, 1419, 1920, 2560)
+DISTRIBUCIONES = ("columnas", "sobre_hoja", "tabla_arriba", "cuadre",
+                  "una_a_una")
+# Cuánto más ocupa la «letra ancha» (la de Windows ronda un 10-15 % más).
+LETRA_ANCHA = 14 / estilo.LETRA_PX
 
 
-@pytest.fixture(params=[False, True], ids=["sin_tema", "con_tema"])
+@pytest.fixture(params=[(False, False), (True, False), (False, True), (True, True)],
+                ids=["sin_tema", "con_tema", "sin_tema_letra_ancha",
+                     "con_tema_letra_ancha"])
 def tema(request):
-    """Con el tema del programa (como lo ve el usuario) y sin él."""
-    if not request.param:
-        yield False
-        return
-    anterior, paleta, fuente = _app.styleSheet(), _app.palette(), _app.font()
-    estilo.aplicar_tema(_app)
+    """Con el tema del programa (como lo ve el usuario) y sin él; y cada
+    uno, con la letra de este equipo y con una que ocupa más."""
+    con_tema, ancha = request.param
+    anterior, paleta, fuente = (_app.styleSheet(), QPalette(_app.palette()),
+                                QFont(_app.font()))
+    if con_tema:
+        estilo.aplicar_tema(
+            _app, round(estilo.LETRA_PX * (LETRA_ANCHA if ancha else 1)))
+    elif ancha:
+        grande = QFont(fuente)
+        grande.setPointSizeF(fuente.pointSizeF() * LETRA_ANCHA)
+        _app.setFont(grande)
     try:
-        yield True
+        yield con_tema
     finally:
         _app.setStyleSheet(anterior)
         _app.setPalette(paleta)
@@ -85,16 +102,16 @@ def _fila_de(v, control) -> int:
 
 
 @pytest.mark.parametrize("ancho", ANCHOS)
-@pytest.mark.parametrize("distribucion", ["cuadre", "columnas", "tabla_arriba"])
+@pytest.mark.parametrize("distribucion", DISTRIBUCIONES)
 def test_filtros_y_acciones_dentro_del_panel_sin_cortar_ni_montarse(
         tema, ancho, distribucion):
     v = _ventana(ancho, distribucion=distribucion)
     # Con un filtro puesto, que es cuando más controles hay a la vista.
     v.txt_buscar.setText("prueba")
     _procesar()
-    assert v.btn_limpiar_filtros.isVisible()
     panel = v.caja_herramientas.rect()
     controles = _controles_de_las_filas(v)
+    assert v.btn_limpiar_filtros.isVisible()
     # Todos menos, si acaso, el embudo (un rótulo que se quita si no cabe).
     assert len(controles) in (13, 14) and v.combo_filtro_bloque in controles
     for control in controles:
@@ -119,18 +136,45 @@ def test_filtros_y_acciones_dentro_del_panel_sin_cortar_ni_montarse(
     v.close()
 
 
+@pytest.mark.parametrize("ancho", ANCHOS)
+@pytest.mark.parametrize("distribucion", DISTRIBUCIONES)
+def test_las_piezas_caben_en_la_ventana(tema, ancho, distribucion):
+    """Ningún panel pide más ancho del que hay (si no, Qt los monta o los
+    saca de la ventana). La 5 es para pantallas anchas."""
+    if distribucion == "una_a_una" and ancho < 1600:
+        pytest.skip("distribución para pantallas anchas")
+    v = _ventana(ancho, distribucion=distribucion)
+    if v.width() < ancho:
+        v.close()
+        pytest.skip(f"la pantalla de esta máquina no llega a {ancho} de ancho")
+    principal = v.split_principal
+    assert principal.minimumSizeHint().width() <= principal.width(), (
+        principal.minimumSizeHint().width(), principal.width())
+    for pieza in (v.tabla_card, v.factura_card, v.totales_card):
+        esquina = pieza.mapTo(v, pieza.rect().topLeft())
+        assert esquina.x() >= 0 and esquina.x() + pieza.width() <= v.width()
+    v.close()
+
+
 def test_con_sitio_los_filtros_van_en_una_sola_fila_y_en_su_orden(tema):
     v = _ventana(2560, 1380)
-    orden = [v.lbl_mostrar, v.combo_filtro_estado, v.combo_filtro_motivo,
-             v.combo_filtro_mes, v.combo_filtro_bloque, v.caja_tipo, v.txt_buscar]
-    assert {_fila_de(v, c) for c in orden} == {0}
-    posiciones = [_en_la_caja(v, c).x() for c in orden]
-    assert posiciones == sorted(posiciones)
+    desplegables = [v.lbl_mostrar, v.combo_filtro_estado, v.combo_filtro_motivo,
+                    v.combo_filtro_mes, v.combo_filtro_bloque]
+    cola = [v.caja_tipo, v.txt_buscar]
+    orden = desplegables + cola
+    # En una fila; y si la letra de este equipo no lo deja, en dos enteras
+    # y en su orden: los desplegables arriba y el tipo con el buscador
+    # debajo (nunca un control suelto).
+    filas = [_fila_de(v, c) for c in orden]
+    assert filas in ([0] * 7, [0] * 5 + [1] * 2), filas
+    for grupo in ((orden,) if filas[-1] == 0 else (desplegables, cola)):
+        posiciones = [_en_la_caja(v, c).x() for c in grupo]
+        assert posiciones == sorted(posiciones)
     # Las acciones, en la fila siguiente: las del flujo a la izquierda y las
     # que quitan, juntas a la derecha.
     acciones = [v.btn_siguiente, v.btn_revisada, v.btn_unir_hojas,
                 v.btn_por_el_total, v.btn_quitar_bloque, v.btn_eliminar]
-    assert {_fila_de(v, b) for b in acciones} == {1}
+    assert {_fila_de(v, b) for b in acciones} == {filas[-1] + 1}
     xs = [_en_la_caja(v, b).x() for b in acciones]
     assert xs == sorted(xs)
     hueco = xs[4] - _en_la_caja(v, v.btn_por_el_total).right()
@@ -140,10 +184,9 @@ def test_con_sitio_los_filtros_van_en_una_sola_fila_y_en_su_orden(tema):
     assert [b.text() for b in acciones] == [
         "Siguiente incidencia", "Marcar revisada", "Unir hojas", "Por el total",
         "Quitar bloque", "Eliminar"]
-    if tema:
-        altos = {c.height() for c in orden[1:5] + [v.txt_buscar] + acciones
-                 + list(v.botones_tipo.values())}
-        assert altos == {estilo.ALTO_CONTROL}
+    altos = {c.height() for c in orden[1:5] + [v.txt_buscar] + acciones
+             + list(v.botones_tipo.values())}
+    assert altos == {estilo.ALTO_CONTROL}
     v.close()
 
 
@@ -159,8 +202,9 @@ def test_ningun_desplegable_se_queda_solo_en_una_fila(tema, ancho):
     v.close()
 
 
-def test_si_no_caben_baja_el_grupo_entero_de_tipo_y_buscador():
-    v = _ventana(1280, 720)
+@pytest.mark.parametrize("ancho", ANCHOS)
+def test_si_no_caben_baja_el_grupo_entero_de_tipo_y_buscador(tema, ancho):
+    v = _ventana(ancho, 720)
     # Los cuatro desplegables no se separan del primero salvo por falta de
     # sitio real, y el tipo va siempre en la misma fila que el buscador.
     assert _fila_de(v, v.caja_tipo) == _fila_de(v, v.txt_buscar)
@@ -200,26 +244,28 @@ def test_limpiar_filtros_solo_aparece_con_filtro_y_no_mueve_nada():
     v.close()
 
 
-def test_un_unico_boton_primario_por_panel():
+def test_un_unico_boton_principal_por_panel_y_sin_color_lleno():
     v = _ventana(1419)
-    primarios = ("primario", "accionPrincipal")
 
-    def llenos(panel):
-        return [b for b in panel.findChildren(QPushButton)
-                if b.objectName() in primarios and b.isVisible()]
-    assert llenos(v.tabla_card) == [v.btn_siguiente]
-    assert llenos(v.factura_card) == [v.btn_correcta_siguiente]
-    assert llenos(v.totales_card) == []
-    # Dar por revisada, con el mismo nivel a los dos lados.
-    assert (v.btn_revisada.objectName() == v.btn_revisada_factura.objectName()
-            == "accionDestacada")
-    # Las que quitan: sobrias (el rojo, en el icono y al pasar el ratón).
+    def principales(panel):
+        return [b for b in panel.findChildren(BotonPrincipal) if b.isVisible()]
+    assert principales(v.tabla_card) == [v.btn_siguiente]
+    assert principales(v.factura_card) == [v.btn_correcta_siguiente]
+    assert principales(v.totales_card) == []
+    # Se dibuja como el «botón por defecto» clásico (borde azul de Fusion),
+    # sin pasar a ser el que se pulsa con Intro.
+    opcion = QStyleOptionButton()
+    v.btn_siguiente.initStyleOption(opcion)
+    assert opcion.features & QStyleOptionButton.ButtonFeature.DefaultButton
+    assert not v.btn_siguiente.isDefault() and not v.btn_siguiente.autoDefault()
+    # Las que quitan, con su nombre de siempre y apartadas (ver arriba).
     assert v.btn_quitar_bloque.objectName() == v.btn_eliminar.objectName() \
         == "accionPeligrosa"
-    # Y arriba, la única de color lleno es «Exportar a Aplifisa».
-    assert v.btn_gastos.objectName() == "cintaPrimaria"
-    assert [b for b in v._botones_grandes
-            if b.objectName() == "cintaPrimaria"] == [v.btn_gastos]
+    # «Exportar a Aplifisa»: un botón más de la cinta (sin bloque de color),
+    # apagado mientras no hay nada que exportar.
+    assert v.btn_gastos in v._botones_grandes
+    assert type(v.btn_gastos) is type(v.btn_cargar)
+    assert v.btn_gastos.autoRaise() and v.btn_gastos.styleSheet() == ""
     v.close()
 
 
@@ -259,23 +305,52 @@ def test_sin_facturas_la_tabla_dice_por_donde_empezar_y_no_hay_barra():
     v.close()
 
 
-def test_el_tema_dibuja_enteros_los_desplegables():
+def test_el_tema_deja_a_fusion_dibujar_los_controles():
+    """Aspecto sobrio: Fusion con su paleta clásica y una hoja mínima. Una
+    regla de borde, fondo o relleno sobre un botón, un desplegable, una
+    casilla o una tabla hace que Qt deje de dibujarlo con Fusion (de ahí
+    salía la sombra abajo a la derecha de los desplegables)."""
+    import re
     qss = estilo.QSS
-    # Borde y radio propios, la zona de la flecha sin borde y flecha propia:
-    # a medias, Qt mezclaba el marco del sistema (la sombra abajo-derecha).
-    assert "QComboBox::drop-down" in qss and "QComboBox::down-arrow" in qss
-    zona = qss.split("QComboBox::drop-down", 1)[1].split("}}" if "}}" in qss else "}", 1)[0]
-    assert "border: none" in zona
-    ruta = estilo._recurso("chevron-down.svg")
-    assert os.path.isfile(ruta) and "\\" not in ruta
-    assert f'url("{ruta}")' in qss
-    # Una sola altura para botones, casillas y desplegables.
-    assert qss.count(f"min-height: {estilo.ALTO_CONTROL - 2}px") >= 2
+    for control in ("QComboBox", "QLineEdit", "QToolButton", "QTableWidget",
+                    "QTableView", "QHeaderView", "QScrollBar", "QMenu",
+                    "QGroupBox", "QSplitter", "QProgressBar", "QToolTip"):
+        assert control not in qss, control
+    # Sobre los botones, solo la letra del principal.
+    reglas = re.findall(r"([^{}]*QPushButton[^{}]*)\{([^{}]*)\}", qss)
+    assert reglas
+    for _selector, cuerpo in reglas:
+        propiedades = {p.split(":")[0].strip() for p in cuerpo.split(";") if p.strip()}
+        assert propiedades <= {"font-weight", "color"}, cuerpo
+    assert "url(" not in qss
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert not os.path.exists(os.path.join(raiz, "assets", "chevron-down.svg"))
+    # Paleta clásica: ventana gris claro, casillas blancas y la selección
+    # en azul lleno con letra blanca.
+    paleta = estilo.paleta_clasica()
+    rol = QPalette.ColorRole
+    assert paleta.color(rol.Window).name().upper() == "#EFEFEF"
+    assert paleta.color(rol.Base).name().upper() == "#FFFFFF"
+    assert paleta.color(rol.HighlightedText).name().upper() == "#FFFFFF"
+    assert paleta.color(rol.Highlight).name().upper() == estilo.SELECCION
+    # Solo dos pesos de letra además de la negrita de los rótulos pequeños.
+    assert set(re.findall(r"font-weight: (\d+)", qss)) <= {"400", "600", "700"}
     assert (estilo.ESPACIO_1, estilo.ESPACIO_2, estilo.ESPACIO_3,
             estilo.ESPACIO_4) == (4, 8, 12, 16)
-    # Solo dos pesos de letra en toda la hoja.
-    import re
-    assert set(re.findall(r"font-weight: (\d+)", qss)) == {"400", "600"}
+
+
+def test_la_fila_elegida_va_en_azul_lleno_y_las_filas_son_compactas(tema):
+    from facturas_excel.tabla_facturas import ALTO_FILA
+    v = _ventana(1419)
+    assert ALTO_FILA <= 30
+    assert {v.tabla.rowHeight(r) for r in range(v.tabla.rowCount())} == {ALTO_FILA}
+    assert v.tabla.styleSheet() == ""
+    if tema:
+        paleta = v.tabla.palette()
+        assert paleta.color(QPalette.ColorRole.Highlight).name().upper() \
+            == estilo.SELECCION
+        assert paleta.color(QPalette.ColorRole.HighlightedText).name() == "#ffffff"
+    v.close()
 
 
 def test_el_aviso_toma_su_color_del_tema_por_tipo():

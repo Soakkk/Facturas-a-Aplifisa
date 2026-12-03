@@ -49,6 +49,7 @@ class BandaAvisos(QFrame):
         fila.addWidget(self.btn_deshacer)
         self.btn_cerrar = QPushButton("✕")
         self.btn_cerrar.setObjectName("bandaCerrar")
+        self.btn_cerrar.setFlat(True)
         self.btn_cerrar.setToolTip("Cerrar el aviso")
         self.btn_cerrar.setFixedWidth(28)
         self.btn_cerrar.clicked.connect(self._quitar)

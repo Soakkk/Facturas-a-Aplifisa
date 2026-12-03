@@ -8,7 +8,9 @@ import sys
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette
-from PySide6.QtWidgets import QLabel, QSplitter, QSplitterHandle
+from PySide6.QtWidgets import (
+    QLabel, QPushButton, QSplitter, QSplitterHandle, QStyleOptionButton,
+)
 
 from facturas_excel.estilo import (
     ACCENT, DANGER, DANGER_FAINT, MUTED, SUCCESS, SUCCESS_FAINT, WARNING,
@@ -190,6 +192,38 @@ TEXTO_SIN_DOCUMENTO = "Sin documento"
 TEXTO_VISOR_VACIO = ("Aquí se verá la hoja de cada factura\n"
                      "También puede arrastrar aquí un PDF o imágenes")
 
+class BotonJusto(QPushButton):
+    """Un botón tan ancho como su texto y su icono. Fusion no deja ninguno
+    con texto por debajo de 80 px, y en las filas de filtros y acciones
+    («Todos», «Gastos», «Total»…) ese sitio hace falta para que quepan."""
+
+    MARGEN = 12
+
+    def sizeHint(self) -> QSize:
+        tam = super().sizeHint()
+        if not self.text():
+            return tam
+        justo = (self.fontMetrics().horizontalAdvance(self.text())
+                 + 2 * self.MARGEN)
+        if not self.icon().isNull():
+            justo += self.iconSize().width() + 4
+        tam.setWidth(min(tam.width(), justo))
+        return tam
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+
+class BotonPrincipal(BotonJusto):
+    """El botón principal de un panel, dibujado como el «botón por defecto»
+    clásico (Fusion le pone el borde azul fino). Solo el dibujo: no pasa a
+    ser el botón que se pulsa con Intro."""
+
+    def initStyleOption(self, opcion):
+        super().initStyleOption(opcion)
+        opcion.features |= QStyleOptionButton.ButtonFeature.DefaultButton
+
+
 AYUDA_DIVISOR = ("Arrastre para dar más sitio a un lado o al otro (se recuerda). "
                  "Doble clic: volver al reparto de esta distribución.")
 
@@ -209,7 +243,7 @@ class _Asa(QSplitterHandle):
         pintor = QPainter(self)
         pintor.setRenderHint(QPainter.Antialiasing)
         pintor.setPen(Qt.NoPen)
-        pintor.setBrush(QColor(ACCENT if self.underMouse() else "#C3CFDC"))
+        pintor.setBrush(QColor(ACCENT if self.underMouse() else "#B4B4B4"))
         centro = self.rect().center()
         largo, grueso = 36, 4
         if self.orientation() == Qt.Horizontal:

@@ -44,15 +44,18 @@ def guardado(monkeypatch):
     return datos
 
 
-@pytest.fixture
-def tema_real():
+@pytest.fixture(params=[12, 14], ids=["letra_normal", "letra_ancha"])
+def tema_real(request):
     """Con el aspecto del programa (letra, estilo y hoja de estilo): las
     medidas mínimas dependen de él y, sin él, los botones de Windows piden
-    mucho más que en el programa de verdad. Se deja todo como estaba."""
+    mucho más que en el programa de verdad. Se deja todo como estaba.
+
+    También con «letra ancha»: en Windows (Segoe UI) los textos ocupan más
+    que con la letra de Linux, y así se ve aquí si algo deja de caber."""
     from facturas_excel.estilo import aplicar_tema
     antes = (_app.style().name(), QFont(_app.font()), QPalette(_app.palette()),
              _app.styleSheet())
-    aplicar_tema(_app)
+    aplicar_tema(_app, request.param)
     yield
     estilo, letra, paleta, hoja = antes
     _app.setStyleSheet(hoja)
@@ -372,6 +375,8 @@ def _caben_las_piezas(v, clave) -> None:
     # La 5 (lista, factura con lo leído al lado y totales) es para
     # pantallas anchas, como dice su descripción.
     (1600, ["una_a_una"]),
+    (1920, CLAVES),
+    (2560, CLAVES),
 ])
 def test_cada_distribucion_cabe_en_su_pantalla(guardado, tema_real, ancho, claves):
     """Con el aspecto del programa."""

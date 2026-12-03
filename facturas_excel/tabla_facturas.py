@@ -61,6 +61,8 @@ FONDO_CELDA_ERROR = DANGER_FAINT
 # Si con recargo o retenciones no queda sitio, el nombre no baja de aquí
 # (la tabla se desplaza en horizontal antes que dejarlo en «PRO…»).
 ANCHO_MIN_NOMBRE = 140
+# Filas compactas, como en una tabla clásica (caben más facturas a la vista).
+ALTO_FILA = 28
 # Cada columna, lo que su contenido más este aire, para que se lea bien.
 HOLGURA = 22
 # Lo de la cabecera (sus márgenes y la flecha de ordenar).
@@ -198,7 +200,7 @@ class TablaFacturas(QTableWidget):
                 Qt.AlignLeft | Qt.AlignVCenter)
         self.setShowGrid(False)
         self.setWordWrap(False)
-        self.verticalHeader().setDefaultSectionSize(38)
+        self.verticalHeader().setDefaultSectionSize(ALTO_FILA)
         # Anchos: cada columna, lo que su contenido (`medir`); lo que una
         # persona ensancha a mano se queda así (`_a_mano`) y doble clic en
         # el borde la vuelve a ajustar al contenido.
@@ -516,7 +518,7 @@ class TablaFacturas(QTableWidget):
             elif columna == C_BASE and getattr(fila.factura, "es_suplido", False):
                 item.setToolTip(AYUDA_SUPLIDO)
             self.setItem(r, columna, item)
-        self.setRowHeight(r, 34)
+        self.setRowHeight(r, ALTO_FILA)
         self.pintar(r, fila)
         self._medida_pendiente()
 

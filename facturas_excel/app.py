@@ -52,7 +52,7 @@ from facturas_excel.consulta import (
     facturas_unicas, mes_de, nombre_mes, periodo_manual,
 )
 from facturas_excel.estilo import (
-    CHROME, CHROME_INK, DISABLED, aplicar_tema,
+    ALTO_CONTROL, CHROME, CHROME_INK, aplicar_tema,
 )
 from facturas_excel.panel_ficha import PanelFicha
 from facturas_excel import distribucion
@@ -100,8 +100,8 @@ ANCHO_MAX_BUSCADOR = 420
 ALTO_BOTON_ICONO = 30
 ALTO_TITULO_TARJETA = 32
 from facturas_excel.ventana_comun import (  # noqa: F401
-    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, Divisor, EtiquetaCliente,
-    EtiquetaRecortada,
+    COLS_RESUMEN_INICIO, COLS_RESUMEN_FIN, BotonJusto, BotonPrincipal,
+    Divisor, EtiquetaCliente, EtiquetaRecortada,
     ICONO_CORREGIDO, ICONO_ESTADO, ICONO_REVISADO, ICONO_SIN_VERIFICAR,
     TEXTO_SIN_DOCUMENTO, TEXTO_VISOR_VACIO,
     TODOS_LOS_BLOQUES, _cabeceras_resumen, ruta_recurso,
@@ -110,7 +110,7 @@ from facturas_excel.ventana_comun import (  # noqa: F401
 from facturas_excel.hilos import (  # noqa: F401
     HiloActualizacion, HiloDescargaActualizacion, Worker,
 )
-from facturas_excel.cinta import ICONO_CINTA, crear_cinta, icono_tintado
+from facturas_excel.cinta import ICONO_CINTA, crear_cinta
 from facturas_excel import localizar
 from facturas_excel.visor import VisorDocumento
 from facturas_excel.ventana_aplifisa import AplifisaMixin
@@ -557,7 +557,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.botones_tipo = {}
         for valor, texto in (("todos", "Todos"), ("gasto", "Gastos"),
                              ("venta", "Ingresos")):
-            boton = QPushButton(texto)
+            boton = BotonJusto(texto)
             boton.setObjectName("filtroTipo")
             boton.setCheckable(True)
             boton.setProperty("tipoFiltro", valor)
@@ -590,18 +590,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Resultado de la última comparación con el listado de Aplifisa.")
         self.combo_filtro_registro.currentIndexChanged.connect(self._aplicar_filtro)
         self.combo_filtro_registro.setVisible(False)
-        self.btn_siguiente = QPushButton("Siguiente incidencia")
-        # La acción principal del panel (la única de color lleno).
+        # La acción principal del panel: el «botón por defecto» clásico.
+        self.btn_siguiente = BotonPrincipal("Siguiente incidencia")
         self.btn_siguiente.setObjectName("accionPrincipal")
-        self.btn_siguiente.setIcon(icono_tintado("arrow-right.svg", "#FFFFFF", DISABLED, 36))
+        self.btn_siguiente.setIcon(QIcon(ruta_recurso("arrow-right.svg")))
         self.btn_siguiente.clicked.connect(lambda: self._siguiente_incidencia())
-        self.btn_revisada = QPushButton("Marcar revisada")
+        self.btn_revisada = BotonJusto("Marcar revisada")
         self.btn_revisada.setObjectName("accionDestacada")
         self.btn_revisada.setIcon(QIcon(ruta_recurso("check.svg")))
         self.btn_revisada.setToolTip(
             "Confirma que ha comparado con el PDF las filas ámbar seleccionadas.")
         self.btn_revisada.clicked.connect(lambda: self._marcar_revisada())
-        self.btn_unir_hojas = QPushButton("Unir hojas")
+        self.btn_unir_hojas = BotonJusto("Unir hojas")
         self.btn_unir_hojas.setObjectName("accionTabla")
         self.btn_unir_hojas.setIcon(QIcon(ruta_recurso("link.svg")))
         self.btn_unir_hojas.setToolTip(
@@ -610,14 +610,14 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_unir_hojas.clicked.connect(self._unir_hojas_seleccionadas)
         # Una factura de gasto cuyo IVA no se puede deducir (un tique sin los
         # datos del cliente, un restaurante, un regalo…): por el total.
-        self.btn_por_el_total = QPushButton("Por el total")
+        self.btn_por_el_total = BotonJusto("Por el total")
         self.btn_por_el_total.setObjectName("accionTabla")
         self.btn_por_el_total.setToolTip(
             "El IVA de las facturas de gasto seleccionadas no se puede deducir "
             "(arts. 96 y 97 de la Ley del IVA): se registran por el total, con "
             "el IVA dentro del gasto. Pulsar otra vez lo deshace.")
         self.btn_por_el_total.clicked.connect(self._alternar_por_el_total)
-        self.btn_limpiar_filtros = QPushButton("Limpiar filtros")
+        self.btn_limpiar_filtros = BotonJusto("Limpiar filtros")
         # Va con los filtros (no entre las acciones) y solo se ve cuando
         # hay algo filtrado.
         self.btn_limpiar_filtros.setObjectName("enlace")
@@ -626,19 +626,19 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "Quita todos los filtros y la búsqueda: se ve el lote entero.")
         self.btn_limpiar_filtros.clicked.connect(self._limpiar_filtros)
         self.btn_limpiar_filtros.setVisible(False)
-        self.btn_quitar_bloque = QPushButton("Quitar bloque")
+        self.btn_quitar_bloque = BotonJusto("Quitar bloque")
         self.btn_quitar_bloque.setObjectName("accionPeligrosa")
         self.btn_quitar_bloque.setIcon(QIcon(ruta_recurso("trash.svg")))
         self.btn_quitar_bloque.setToolTip(
             "Quita del lote el bloque elegido en el desplegable (p.ej. si se ha "
             "cargado un PDF que no tocaba).")
         self.btn_quitar_bloque.clicked.connect(self._quitar_bloque)
-        self.btn_eliminar = QPushButton("Eliminar")
+        self.btn_eliminar = BotonJusto("Eliminar")
         self.btn_eliminar.setObjectName("accionPeligrosa")
         self.btn_eliminar.setIcon(QIcon(ruta_recurso("trash.svg")))
         self.btn_eliminar.setToolTip("Elimina del lote las filas seleccionadas.")
         self.btn_eliminar.clicked.connect(self._eliminar_seleccion)
-        self.btn_deshacer_borrado = QPushButton("Deshacer")
+        self.btn_deshacer_borrado = BotonJusto("Deshacer")
         self.btn_deshacer_borrado.setObjectName("accionTabla")
         self.btn_deshacer_borrado.setEnabled(False)
         self.btn_deshacer_borrado.setVisible(False)
@@ -652,6 +652,18 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             boton.setAccessibleName(boton.text())
         # Nombre completo, abreviado y globo de cada acción: si no caben en
         # una fila, se acortan antes de pasar a otra (cada fila de botones
+        # Todo lo de las filas de filtros y acciones, del mismo alto (Fusion
+        # da a cada clase de control el suyo: se alinean aquí).
+        for control in (
+                self.lbl_mostrar, self.combo_filtro_estado,
+                self.combo_filtro_motivo, self.combo_filtro_mes,
+                self.combo_filtro_bloque, self.combo_filtro_registro,
+                self.txt_buscar, *self.botones_tipo.values(),
+                self.btn_siguiente, self.btn_revisada, self.btn_unir_hojas,
+                self.btn_por_el_total, self.btn_limpiar_filtros,
+                self.btn_quitar_bloque, self.btn_eliminar,
+                self.btn_deshacer_borrado):
+            control.setFixedHeight(ALTO_CONTROL)
         # es una factura menos a la vista).
         self._nombres_acciones = {
             boton: (boton.text(), corto, boton.toolTip())
@@ -832,7 +844,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         # Revisar sin ir a la tabla: donde está la vista.
         fila_revisar = fila_titulo_visor
         # Texto corto: en un portátil la columna de la factura es estrecha.
-        self.btn_revisada_factura = QPushButton("Revisada")
+        self.btn_revisada_factura = BotonJusto("Revisada")
         self.btn_revisada_factura.setObjectName("accionDestacada")
         self.btn_revisada_factura.setIcon(QIcon(ruta_recurso("check.svg")))
         self.btn_revisada_factura.setToolTip(
@@ -841,9 +853,9 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         self.btn_revisada_factura.clicked.connect(self._marcar_revisada_actual)
         self.btn_revisada_factura.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         fila_revisar.addWidget(self.btn_revisada_factura)
-        self.btn_correcta_siguiente = QPushButton("Correcta · siguiente")
+        self.btn_correcta_siguiente = BotonPrincipal("Correcta · siguiente")
         self.btn_correcta_siguiente.setObjectName("accionPrincipal")
-        self.btn_correcta_siguiente.setIcon(icono_tintado("arrow-right.svg", "#FFFFFF", DISABLED, 36))
+        self.btn_correcta_siguiente.setIcon(QIcon(ruta_recurso("arrow-right.svg")))
         self.btn_correcta_siguiente.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.btn_correcta_siguiente.setToolTip(
             "Da por buena esta factura (si está en ámbar, cuenta como "
@@ -918,14 +930,14 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             "listado de Aplifisa) para compararla con el programa.")
         self.btn_ver_su_suma.toggled.connect(self._ver_su_suma)
         cabecera_totales.addWidget(self.btn_ver_su_suma)
-        btn_copiar = QPushButton("Copiar")
+        btn_copiar = BotonJusto("Copiar")
         btn_copiar.setObjectName("compacto")
         btn_copiar.setToolTip(
             "Copia el resumen al portapapeles para pegarlo donde haga falta.")
         btn_copiar.clicked.connect(self._copiar_resumen)
         self.btn_copiar_totales = btn_copiar
         cabecera_totales.addWidget(btn_copiar)
-        self.btn_listado_totales = QPushButton("Listado PDF")
+        self.btn_listado_totales = BotonJusto("Listado PDF")
         self.btn_listado_totales.setObjectName("compacto")
         self.btn_listado_totales.setToolTip(
             "Guarda un listado imprimible con los totales y las facturas "
@@ -1166,7 +1178,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         disponible = ancho_tabla - 26
         if self.caja_herramientas.isVisible():
             disponible = min(disponible, self.caja_herramientas.width())
-        disponible = max(320, disponible)
+        disponible = max(self.caja_herramientas.minimumWidth(), disponible)
         limpiar = self.btn_limpiar_filtros
         combos = [c for c in self._desplegables_filtro() if not oculto(c)]
         escondidos = [c for c in self._desplegables_filtro() if oculto(c)]
@@ -1190,7 +1202,7 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
         limpiar.setFixedWidth(ALTO_BOTON_ICONO if not limpiar.text()
                               else limpiar.sizeHint().width())
         # Nunca más alto que el buscador: al aparecer no mueve la fila.
-        limpiar.setMaximumHeight(self.txt_buscar.sizeHint().height())
+        limpiar.setFixedHeight(ALTO_CONTROL)
 
         actual = 0
         ultima = len(filas) - 1
@@ -1260,8 +1272,16 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
             fila.addStretch(1)
             actual = min(actual + 1, ultima)
             fila = filas[actual]
-            if (ancho_tipo + SEPARACION_GRUPOS + ANCHO_MIN_BUSCADOR
-                    + SEPARACION + limpiar.width() > disponible and actual < ultima):
+            def cola() -> int:
+                return (ancho_tipo + SEPARACION_GRUPOS + ANCHO_MIN_BUSCADOR
+                        + SEPARACION + limpiar.width())
+            if cola() > disponible and limpiar.text():
+                # Antes de separar el tipo del buscador, «Limpiar filtros»
+                # se queda en su icono (y así tampoco se sale del panel
+                # cuando va solo con el buscador).
+                limpiar.setText("")
+                limpiar.setFixedWidth(ALTO_BOTON_ICONO)
+            if cola() > disponible and actual < ultima:
                 # Ni eso: el tipo en una fila y el buscador en la siguiente.
                 fila.addWidget(self.caja_tipo)
                 fila.addStretch(1)

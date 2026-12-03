@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QMimeData, Qt, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from facturas_excel.app import (
     C_ESTADO, VentanaPrincipal, _argumentos,
@@ -310,7 +310,7 @@ def test_barra_rapida_y_acciones_se_adaptan_a_portatiles():
     etiquetas = {etiqueta.text() for etiqueta in v.findChildren(QLabel)}
     # Por su nombre: en una ventana estrecha algunos se quedan con el icono.
     botones = {boton.accessibleName() or boton.text()
-               for boton in v.findChildren(type(v.btn_siguiente))}
+               for boton in v.findChildren(QPushButton)}
     assert "Todo tu lote, a la vista" not in etiquetas
     # Sin logo, título ni «Mesa de revisión» en la cabecera.
     assert "fa" not in etiquetas and "Facturas a Aplifisa" not in etiquetas
