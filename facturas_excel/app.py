@@ -1721,6 +1721,23 @@ class VentanaPrincipal(LecturaMixin, ArchivoMixin, AplifisaMixin, ValidacionMixi
                 escala = actual / sum(tamanos)
                 tamanos = [max(1, round(t * escala)) for t in tamanos]
             split.setSizes(tamanos)
+            # Una pieza que venía ancha pide todavía su mínimo de ancha
+            # (la factura, con «Lectura IA» y «¿De dónde sale?» enteros) y
+            # Qt no la deja en lo pedido; al estrecharse abrevia sus botones
+            # y ya cabe. Se abrevian y se pide otra vez: si no, el reparto
+            # dependía de cómo estuviera antes la pantalla (y con la letra
+            # de Windows no era el mismo al elegir la distribución que al
+            # volver a ella con doble clic).
+            for _ in range(3):
+                if actual <= 0 or split.sizes() == tamanos:
+                    break
+                self._distribuir_herramientas(self.width())
+                for i in range(split.count()):
+                    # (el mínimo nuevo no se sabe hasta recolocar la pieza)
+                    capa = split.widget(i).layout()
+                    if capa is not None:
+                        capa.activate()
+                split.setSizes(tamanos)
         self._encajar_totales()
 
     def _poner_totales_en_columna(self, en_columna: bool) -> None:

@@ -172,7 +172,7 @@ def test_los_anchos_a_mano_se_recuerdan_por_distribucion():
     v.close()
 
 
-def test_los_divisores_se_ven_y_doble_clic_vuelve_a_como_venian():
+def test_los_divisores_se_ven_y_doble_clic_vuelve_a_como_venian(letra):
     v = _ventana()
     v._elegir_distribucion("columnas")
     _procesar()

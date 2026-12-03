@@ -66,6 +66,29 @@ def sin_ventanas_que_esperan(monkeypatch):
                           f"preverla en la prueba: {', '.join(abiertas)}")
 
 
+# Cuánto menos ocupa la «letra estrecha». La de Windows (Segoe UI) es más
+# estrecha que la de las pruebas en Linux, y con ella cambian los mínimos de
+# las piezas y qué cabe sin barra: lo que solo se probaba con la letra de
+# aquí falló al medir el CI con la de verdad.
+LETRA_ESTRECHA = 0.85
+
+
+@pytest.fixture(params=[1.0, LETRA_ESTRECHA], ids=["letra_normal", "letra_estrecha"])
+def letra(request):
+    """La prueba, con la letra de este equipo y con una que ocupa menos
+    (la misma, más pequeña: no depende de qué letras haya instaladas)."""
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    antes = QFont(app.font())
+    if request.param != 1.0:
+        estrecha = QFont(antes)
+        estrecha.setPointSizeF(antes.pointSizeF() * request.param)
+        app.setFont(estrecha)
+    yield request.param
+    app.setFont(antes)
+
+
 @pytest.fixture
 def hojas_dibujadas():
     """Para dar al Worker (hilos.Hojas) hojas ya dibujadas, sin PDF:
