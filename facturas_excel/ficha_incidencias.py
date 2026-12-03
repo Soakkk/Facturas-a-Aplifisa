@@ -43,9 +43,8 @@ class FichaIncidencias(QFrame):
         # Banda de color arriba: se ve de un golpe si es un aviso o un error.
         banda = QLabel(titulo_texto)
         banda.setObjectName("fichaTitulo")
-        banda.setStyleSheet(
-            f"background: {color}; color: white; padding: 9px 14px;"
-            f"border-top-left-radius: 7px; border-top-right-radius: 7px;")
+        # Solo el color (depende del estado); lo demás, en el tema.
+        banda.setStyleSheet(f"background: {color};")
         caja.addWidget(banda)
 
         cuerpo = QVBoxLayout()

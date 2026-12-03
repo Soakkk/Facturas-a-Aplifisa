@@ -10,7 +10,10 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import QLabel, QSplitter, QSplitterHandle
 
-from facturas_excel.estilo import ACCENT, DANGER, MUTED, SUCCESS, WARNING
+from facturas_excel.estilo import (
+    ACCENT, DANGER, DANGER_FAINT, MUTED, SUCCESS, SUCCESS_FAINT, WARNING,
+    WARNING_FAINT,
+)
 from facturas_excel.ficha_incidencias import TITULOS as TITULOS_ESTADO
 from facturas_excel.resumen import porcentaje_iva
 from facturas_excel.lote import (
@@ -33,10 +36,10 @@ ICONO_CORREGIDO = TEXTO_PRESENTACION[CORREGIDA]
 COLOR_CORREGIDA = "#2F6F6B"
 # (texto, color, fondo) de cada presentación.
 ESTILO_PRESENTACION = {
-    VERIFICADA: (QColor(SUCCESS), "#E4F1EA"),
+    VERIFICADA: (QColor(SUCCESS), SUCCESS_FAINT),
     SIN_VERIFICAR: (QColor("#3F5F7F"), "#EEF2F7"),
-    POR_REVISAR: (QColor(WARNING), "#FBEFDC"),
-    CON_ERROR: (QColor(DANGER), "#F8E1E1"),
+    POR_REVISAR: (QColor(WARNING), WARNING_FAINT),
+    CON_ERROR: (QColor(DANGER), DANGER_FAINT),
     REVISADA: (QColor(ACCENT), "#E6EFF8"),
     CORREGIDA: (QColor(COLOR_CORREGIDA), "#E2F1EF"),
 }
@@ -179,6 +182,14 @@ def rutas_factura_de_mime(mime):
     return rutas
 
 
+# Sin facturas: cada sitio dice una cosa distinta (antes la misma frase
+# salía dos veces en el panel de la factura).
+TEXTO_TABLA_VACIA = ("Abra un PDF o escanee para empezar\n"
+                     "Botones «Abrir PDF» y «Escanear», arriba a la izquierda")
+TEXTO_SIN_DOCUMENTO = "Sin documento"
+TEXTO_VISOR_VACIO = ("Aquí se verá la hoja de cada factura\n"
+                     "También puede arrastrar aquí un PDF o imágenes")
+
 AYUDA_DIVISOR = ("Arrastre para dar más sitio a un lado o al otro (se recuerda). "
                  "Doble clic: volver al reparto de esta distribución.")
 
@@ -192,18 +203,23 @@ class _Asa(QSplitterHandle):
         self.setAttribute(Qt.WA_Hover, True)
 
     def paintEvent(self, evento):
-        super().paintEvent(evento)
+        # Una barra corta en el centro (más viva con el ratón encima). Se
+        # pinta aquí y no con márgenes en la hoja de estilo: aquellos
+        # ensanchaban el asa hasta parecer un panel gris.
         pintor = QPainter(self)
         pintor.setRenderHint(QPainter.Antialiasing)
         pintor.setPen(Qt.NoPen)
-        pintor.setBrush(QColor("white" if self.underMouse() else MUTED))
+        pintor.setBrush(QColor(ACCENT if self.underMouse() else "#C3CFDC"))
         centro = self.rect().center()
-        for paso in (-6, 0, 6):
-            if self.orientation() == Qt.Horizontal:
-                x, y = centro.x(), centro.y() + paso
-            else:
-                x, y = centro.x() + paso, centro.y()
-            pintor.drawEllipse(x - 1, y - 1, 3, 3)
+        largo, grueso = 36, 4
+        if self.orientation() == Qt.Horizontal:
+            largo = min(largo, max(8, self.height() - 8))
+            pintor.drawRoundedRect(centro.x() - grueso // 2 + 1,
+                                   centro.y() - largo // 2, grueso, largo, 2, 2)
+        else:
+            largo = min(largo, max(8, self.width() - 8))
+            pintor.drawRoundedRect(centro.x() - largo // 2,
+                                   centro.y() - grueso // 2 + 1, largo, grueso, 2, 2)
         pintor.end()
 
     def mouseDoubleClickEvent(self, evento):

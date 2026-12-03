@@ -203,7 +203,7 @@ class TablaSuSuma(QTableWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         # Corto: en una pantalla de 1024 la columna es estrecha.
         self.rotulo = QLabel("Su suma")
-        self.rotulo.setStyleSheet("font-weight: 600;")
+        self.rotulo.setObjectName("etiquetaFuerte")
         self.rotulo.setToolTip(
             "Su suma a mano (o la del listado de Aplifisa), importe por "
             "importe, para compararla con la del programa.")
@@ -214,7 +214,7 @@ class TablaSuSuma(QTableWidget):
         self._primera = None                     # «Su suma» + Gastos/Ingresos
         # Fuera de la tabla (la ventana los coloca en la cabecera).
         self.lbl_ambito = EtiquetaRecortada()
-        self.lbl_ambito.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        self.lbl_ambito.setObjectName("textoSuave")
         self.lbl_veredicto = QLabel()
         # Lo tecleado, por tipo y por columna: al pasar de Gastos a Ingresos,
         # o al cambiar las columnas de IVA, no se pierde.

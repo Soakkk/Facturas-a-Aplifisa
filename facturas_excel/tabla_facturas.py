@@ -9,11 +9,12 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QHeaderView, QTableWidget,
-    QTableWidgetItem,
+    QAbstractItemView, QApplication, QComboBox, QHeaderView, QLabel,
+    QTableWidget, QTableWidgetItem,
 )
 
 from .conceptos import SUBCLAVES_628
+from .estilo import DANGER, DANGER_FAINT, WARNING, WARNING_FAINT
 from .lote import CAMPOS_IRPF, CAMPOS_RECARGO, Fila, hay_datos
 from .validacion import ERROR, quitar_prefijo_es
 
@@ -53,6 +54,10 @@ ANCHOS = {
     C_BASE_IRPF: 78, C_PCT_IRPF: 56, C_CUOTA_IRPF: 74,
     C_TOTAL: 82,
 }
+# El dato que explica el semáforo, con el mismo fondo suave que la casilla
+# de estado (ámbar para revisar, rojo para error).
+FONDO_CELDA_AVISO = WARNING_FAINT
+FONDO_CELDA_ERROR = DANGER_FAINT
 # Si con recargo o retenciones no queda sitio, el nombre no baja de aquí
 # (la tabla se desplaza en horizontal antes que dejarlo en «PRO…»).
 ANCHO_MIN_NOMBRE = 140
@@ -228,6 +233,34 @@ class TablaFacturas(QTableWidget):
         self.verticalHeader().setVisible(False)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         cabecera.sectionResized.connect(self._al_redimensionar_columna)
+        # Sin facturas: un texto en el centro que dice por dónde empezar, y
+        # sin barra horizontal (no hay nada que desplazar).
+        from .ventana_comun import TEXTO_TABLA_VACIA
+        self.lbl_vacia = QLabel(TEXTO_TABLA_VACIA, self.viewport())
+        self.lbl_vacia.setObjectName("estadoVacio")
+        self.lbl_vacia.setAlignment(Qt.AlignCenter)
+        self.lbl_vacia.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._vacia = None
+        # A quién avisar al pasar de vacía a con filas, o al revés (no es
+        # una señal: las filas se pintan con las señales de la tabla
+        # bloqueadas y no llegaría).
+        self.al_cambiar_vacia = None
+        self.model().rowsInserted.connect(self._pintar_vacia)
+        self.model().rowsRemoved.connect(self._pintar_vacia)
+        self.model().modelReset.connect(self._pintar_vacia)
+        self._pintar_vacia()
+
+    def _pintar_vacia(self, *_) -> None:
+        vacia = self.rowCount() == 0
+        self.lbl_vacia.setGeometry(self.viewport().rect())
+        if vacia == self._vacia:
+            return
+        self._vacia = vacia
+        self.lbl_vacia.setVisible(vacia)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff if vacia else Qt.ScrollBarAsNeeded)
+        if self.al_cambiar_vacia is not None:
+            self.al_cambiar_vacia(vacia)
 
     def keyPressEvent(self, evento):
         # Mientras se edita una celda, Intro lo recibe el editor (confirma lo
@@ -258,6 +291,7 @@ class TablaFacturas(QTableWidget):
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
+        self.lbl_vacia.setGeometry(self.viewport().rect())
         self.repartir()
 
     def eventFilter(self, objeto, evento):
@@ -622,8 +656,8 @@ class TablaFacturas(QTableWidget):
             if not item:
                 continue
             grave = columna in graves
-            item.setBackground(QColor("#ffcdd2" if grave else "#fff3cd"))
-            item.setForeground(QColor("#7f0000" if grave else "#6b4f00"))
+            item.setBackground(QColor(FONDO_CELDA_ERROR if grave else FONDO_CELDA_AVISO))
+            item.setForeground(QColor(DANGER if grave else WARNING))
             fuente = item.font()
             fuente.setBold(True)
             item.setFont(fuente)

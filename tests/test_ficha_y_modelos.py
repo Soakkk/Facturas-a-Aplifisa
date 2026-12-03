@@ -61,7 +61,8 @@ def test_la_ficha_ensena_datos_y_cuadre():
 def test_discrepancia_se_ve_y_se_resuelve_con_la_segunda_lectura():
     v = _ventana(_factura(verificacion="doble", discrepancias=(DISC_TOTAL,)))
     assert v.tabla.item(0, C_ESTADO).text() == ICONO_ESTADO[REVISAR]
-    assert v.tabla.item(0, C_TOTAL).background().color().name() == "#fff3cd"
+    from facturas_excel.tabla_facturas import FONDO_CELDA_AVISO
+    assert v.tabla.item(0, C_TOTAL).background().color().name() == FONDO_CELDA_AVISO.lower()
     texto = _textos(v)
     assert "Total" in texto and "131,00" in texto and "121,00" in texto
     usar_segunda = v.ficha.botones_discrepancia[1]

@@ -29,6 +29,7 @@ from facturas_excel.validacion import (
     ERROR, OK, REVISAR, fecha_de, normalizar_fecha,
 )
 from facturas_excel.ventana_validacion import MENSAJE_CORREGIDA, MENSAJE_REVISADA
+from facturas_excel.ventana_comun import TEXTO_SIN_DOCUMENTO, TEXTO_VISOR_VACIO
 from facturas_excel.visor import Recuadro
 
 # El zoom se cuenta sobre la hoja entera a la vista (1 = hoja entera). Se
@@ -109,13 +110,12 @@ class FichaMixin:
         self._nitida = None
         self._sin_nitida = set()
         self._zoom_visor = 1.0
-        self.lbl_origen.setText("Arrastre aquí un PDF o imágenes para comenzar")
+        self.lbl_origen.setText(TEXTO_SIN_DOCUMENTO)
         self.lbl_pagina.clear()
         self.lbl_img.clear()
         self.lbl_img.poner_movible(False)
         self.lbl_img.setMinimumSize(250, 180)
-        self.lbl_img.setText(
-            "Suelte aquí las facturas\no use «Abrir PDF o imágenes»")
+        self.lbl_img.setText(TEXTO_VISOR_VACIO)
 
     # ---------- la hoja en el visor ----------
     def _escala_hoja_entera(self) -> float:
