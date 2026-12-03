@@ -663,3 +663,42 @@ def test_ofrecer_la_cuenta_espera_a_que_se_cierre_el_aviso_de_exportar(
     v.banda.btn_deshacer.click()
     assert campana._cuentas(v) == [("628", "G16"), ("622", "G13"),
                                    ("628", "G16")]
+
+
+# =====================================================================
+# F19. Tarifas y tope de gasto: lo que se dice es verdad
+# =====================================================================
+def test_una_tarifa_a_mano_igual_a_la_de_antes_del_cambio_no_congela_el_precio():
+    from facturas_excel import ajustes, costes
+    ajustes.guardar("precios_modelos", {"gemini-3.7-flash": [0.75, 3.75]})
+    assert costes.precio_de("gemini-3.7-flash", date(2026, 12, 31)) == (
+        (0.75, 3.75), True)
+    # En 2027 vale la tabla con su subida, no lo escrito en 2026.
+    assert costes.precio_de("gemini-3.7-flash", date(2027, 1, 15)) == (
+        (1.50, 7.50), True)
+    # Una tarifa distinta sí manda, antes y después.
+    ajustes.guardar("precios_modelos", {"gemini-3.7-flash": [1.0, 5.0]})
+    assert costes.precio_de("gemini-3.7-flash", date(2027, 1, 15)) == (
+        (1.0, 5.0), True)
+
+
+def test_el_aviso_del_tope_con_un_modelo_sin_tarifa_dice_que_es_estimacion():
+    from facturas_excel import costes
+    costes.guardar_tope(1.0)
+    costes.registrar("gemini-3.8-flash", 1_000_000, 100_000)    # sin tarifa
+    aviso = costes.aviso_tope()
+    assert "superado el tope" in aviso
+    assert "sin tarifa conocida" in aviso and "es una estimación" in aviso
+    assert "el gasto real puede ser menor" in aviso
+    # No se afirma lo que no es verdad: el tope del programa solo avisa.
+    assert "fallarán" not in aviso
+    assert "El programa sigue leyendo" in aviso
+
+
+def test_el_aviso_del_tope_con_tarifa_conocida_no_habla_de_estimacion():
+    from facturas_excel import costes
+    costes.guardar_tope(1.0)
+    costes.registrar("gemini-2.5-flash", 10_000_000, 100_000)
+    aviso = costes.aviso_tope()
+    assert "superado el tope" in aviso and "estimación" not in aviso
+    assert "fallarán" not in aviso

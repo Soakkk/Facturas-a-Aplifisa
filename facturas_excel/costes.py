@@ -91,11 +91,28 @@ def precio_de(modelo: str,
                 entrada, salida = (float(v) for v in valor)
             except (TypeError, ValueError):
                 continue
-            tabla[_normaliza(clave)] = (entrada, salida)
+            clave = _normaliza(clave)
+            if (entrada, salida) in _precios_de_antes(clave, dia):
+                # Es la de la tabla de ANTES de un cambio con fecha (se
+                # escribió cuando esa era la tarifa): no congela el precio,
+                # vale la tabla de ese día. Una distinta sí manda.
+                continue
+            tabla[clave] = (entrada, salida)
     encajes = [k for k in tabla if nombre.startswith(k)]
     if not encajes:
         return PRECIO_DESCONOCIDO, False
     return tabla[max(encajes, key=len)], True
+
+
+def _precios_de_antes(modelo: str, dia: Optional[date] = None) -> list:
+    """Las tarifas de tabla que ese modelo YA NO tiene ese día (las de antes
+    de cada cambio con fecha ya cumplido)."""
+    dia = dia or date.today()
+    cumplidos = [precio for desde, precio in sorted(PRECIOS_DESDE.get(modelo, []))
+                 if dia >= desde]
+    if not cumplidos or modelo not in PRECIOS:
+        return []
+    return [p for p in [PRECIOS[modelo], *cumplidos[:-1]] if p != cumplidos[-1]]
 
 
 def euros_por_dolar() -> float:
@@ -135,6 +152,8 @@ def registrar(modelo: str, tokens_entrada: int, tokens_salida: int,
               facturas: int = 1, dia: Optional[date] = None) -> float:
     """Anota el gasto del mes y devuelve lo que ha costado esa llamada."""
     importe = coste(modelo, tokens_entrada, tokens_salida, dia)
+    estimado = not precio_de(modelo, dia)[1]
+
     def sumar(ficha):
         ficha = dict(ficha or {"facturas": 0, "tokens_entrada": 0,
                                "tokens_salida": 0, "coste": 0.0})
@@ -142,6 +161,10 @@ def registrar(modelo: str, tokens_entrada: int, tokens_salida: int,
         ficha["tokens_entrada"] = ficha.get("tokens_entrada", 0) + (tokens_entrada or 0)
         ficha["tokens_salida"] = ficha.get("tokens_salida", 0) + (tokens_salida or 0)
         ficha["coste"] = round(ficha.get("coste", 0.0) + importe, 6)
+        if estimado:
+            # De un modelo sin tarifa conocida: contado por lo alto.
+            ficha["coste_estimado"] = round(
+                ficha.get("coste_estimado", 0.0) + importe, 6)
         ficha["ultimo_modelo"] = _normaliza(modelo)
         return ficha
     try:
@@ -159,6 +182,13 @@ def gasto_del_mes(dia: Optional[date] = None) -> float:
 
 def facturas_del_mes(dia: Optional[date] = None) -> int:
     return int(_leer().get("meses", {}).get(mes(dia), {}).get("facturas", 0))
+
+
+def estimado_del_mes(dia: Optional[date] = None) -> float:
+    """La parte del gasto del mes que es de modelos sin tarifa conocida
+    (contada por lo alto, con PRECIO_DESCONOCIDO)."""
+    return round(_leer().get("meses", {}).get(mes(dia), {})
+                 .get("coste_estimado", 0.0), 6)
 
 
 def tope() -> float:
@@ -201,13 +231,24 @@ def resumen(modelo: str = "", coste_lote: float = 0.0) -> str:
 def aviso_tope() -> str:
     """Aviso cuando el gasto del mes se acerca al tope (vacio si va sobrado)."""
     pct = porcentaje_gastado()
+    # Lo que se dice tiene que ser verdad: este tope solo avisa (el programa
+    # sigue leyendo), y con un modelo sin tarifa conocida la cuenta va por
+    # lo alto, así que puede no haberse llegado.
+    estimado = estimado_del_mes()
+    por_lo_alto = (
+        f" De eso, {_eur(estimado)} son de un modelo sin tarifa conocida, "
+        "contados por lo alto: es una estimación y el gasto real puede ser "
+        "menor (escriba su tarifa en Configuración → Modelos de lectura)."
+        if estimado else "")
     if pct >= 100:
-        return (f"Ha superado el tope de gasto del mes ({_eur(tope())}). "
-                f"Lleva {_eur(gasto_del_mes())}. Si Google tiene ese mismo "
-                f"límite, las próximas facturas fallarán.")
+        return (f"Según la cuenta del programa ha superado el tope de gasto "
+                f"del mes ({_eur(tope())}): lleva {_eur(gasto_del_mes())}."
+                + por_lo_alto + " El programa sigue leyendo: este tope solo "
+                "avisa. Lo que de verdad lleva gastado, y el límite que tenga "
+                "puesto allí, se ven en la consola de Google.")
     if pct >= 80:
         return (f"Lleva gastado el {pct:.0f} % del tope del mes "
-                f"({_eur(gasto_del_mes())} de {_eur(tope())}).")
+                f"({_eur(gasto_del_mes())} de {_eur(tope())})." + por_lo_alto)
     return ""
 
 
