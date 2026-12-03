@@ -63,6 +63,6 @@ def test_la_1_27_1_cuenta_el_repaso_de_la_pantalla():
     from facturas_excel import __version__
     assert __version__ == "1.27.1"
     texto = " ".join(notas_version.contenido(__version__).split())
-    for dicho in ("filtros", "Limpiar filtros", "Exportar a Aplifisa",
-                  "desplegables", "ningún atajo"):
+    for dicho in ("sobrio", "Limpiar filtros", "Panel del lote",
+                  "con un clic", "ningún atajo"):
         assert dicho in texto, dicho

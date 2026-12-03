@@ -5,13 +5,16 @@ veas y lo leo en la siguiente sesión de trabajo.
 
 ---
 
-### Lo nuevo de la 1.27.1: la pantalla, más ordenada
+### Lo nuevo de la 1.27.1: aspecto sobrio y una distribución nueva
 
-Solo aspecto, ninguna función cambia: filtros en su orden y sin cortes,
-botones con jerarquía (lo principal destacado, borrar aparte), «Exportar a
-Aplifisa» en verde cuando se puede, desplegables limpios. **Para comprobar:**
-que las flechas de los desplegables se ven bien en tu Windows y que con tu
-letra y tu pantalla nada se corta; si algo se descoloca, mándame una captura.
+El programa vuelve al aspecto clásico (fondo gris, botones con relieve, filas
+más bajas), con los filtros en su orden y sin cortes. Y hay una distribución
+nueva, la **6 · Panel del lote** (Ver → Distribución de la pantalla): a la
+izquierda el lote de un vistazo y los filtros como listas que se pulsan; en el
+centro la tabla y los totales; a la derecha la hoja en grande. No cambia
+ninguna función. **Para comprobar:** prueba la 6 con un cliente de verdad y
+dime si te quedas con ella o qué le cambiarías; y si con tu letra y tu
+pantalla algo se corta, mándame una captura.
 
 ### Lo nuevo de la 1.27: preparada para la campaña de enero
 

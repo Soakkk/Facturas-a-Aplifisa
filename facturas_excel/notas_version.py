@@ -7,21 +7,23 @@ from . import ajustes
 
 NOTAS = {
     "1.27.1": """
-<h2>Novedades de la versión 1.27.1: la pantalla, más ordenada</h2>
+<h2>Novedades de la versión 1.27.1: aspecto sobrio y una distribución nueva</h2>
 <ul>
+  <li><b>Aspecto clásico y sobrio:</b> fondo gris claro, botones con su
+      relieve de siempre, desplegables normales y la fila elegida en azul.
+      La tabla enseña más facturas a la vista (filas más bajas).</li>
   <li><b>Los filtros van juntos y en su orden</b> (estado, motivo, mes,
-      bloque, tipo y buscador). Ya no se corta el buscador ni se queda un
-      desplegable solo en otra fila.</li>
-  <li><b>«Limpiar filtros»</b> aparece junto a los filtros solo cuando hay
-      algo filtrado.</li>
-  <li><b>Los botones tienen jerarquía:</b> «Siguiente incidencia» y
-      «Correcta · siguiente» destacan; «Quitar bloque» y «Eliminar» quedan
-      aparte, a la derecha; y «Exportar a Aplifisa» se pone en verde cuando
-      ya se puede exportar.</li>
-  <li><b>Los desplegables se dibujan limpios</b>, sin la sombra rara, y
-      todos los botones y casillas tienen el mismo alto.</li>
-  <li><b>Con el programa vacío</b>, la tabla dice por dónde empezar.</li>
-  <li>No cambia ninguna función ni ningún atajo.</li>
+      bloque, tipo y buscador) y ya no se cortan ni se descolocan con la
+      ventana estrecha. «Limpiar filtros» aparece solo cuando hay algo
+      filtrado; «Quitar bloque» y «Eliminar» quedan aparte, a la
+      derecha.</li>
+  <li><b>Distribución nueva «6 · Panel del lote»</b> (Ver → Distribución de
+      la pantalla), para pantalla ancha: a la izquierda, el lote de un
+      vistazo —cliente, cuántas están listas y los filtros como listas con
+      su recuento— y se filtra con un clic. En el centro, la tabla con los
+      totales debajo; a la derecha, la hoja en grande.</li>
+  <li>Las otras cinco distribuciones siguen igual, y no cambia ninguna
+      función ni ningún atajo.</li>
 </ul>
 """,
     "1.27.0": """
