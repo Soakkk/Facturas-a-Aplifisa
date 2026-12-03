@@ -169,7 +169,7 @@ def test_el_dialogo_rellena_los_desplegables_sin_cambiar_lo_elegido(monkeypatch)
     assert d.combo_principal.currentText() == "gemini-3.8-flash"
     assert d.combo_respaldo.currentText() == "gemini-3.7-flash"
     texto = d.lbl_disponibles.text()
-    assert "gemini-3.8-flash ya no está en la lista de Google" in texto
+    assert "gemini-3.8-flash no aparece en la lista de Google" in texto
     assert "gemini-4.0-flash" in texto and d.btn_disponibles.isEnabled()
 
 

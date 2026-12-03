@@ -65,11 +65,27 @@ def _version(nombre: str) -> tuple:
     return (int(encaje.group(1)), int(encaje.group(2) or 0)) if encaje else (0, 0)
 
 
+def _leen(modelos: List[dict]) -> List[dict]:
+    """Los que aceptan generateContent. Si la lista no trae las acciones de
+    NINGÚN modelo (el SDK ha cambiado el nombre del campo, o Google ya no
+    las manda), no se puede saber: no se descarta ninguno por eso."""
+    if not any(m.get("acciones") for m in modelos):
+        return list(modelos)
+    return [m for m in modelos if ACCION_LECTURA in (m.get("acciones") or [])]
+
+
+def _es_el_mismo(configurado: str, listado: str) -> bool:
+    """Si es el mismo modelo con o sin su coletilla de versión
+    («gemini-3.8-flash» y «gemini-3.8-flash-001»): Google lista unas veces
+    uno y otras el otro, y los dos nombres valen para leer."""
+    return (configurado == listado or listado.startswith(configurado + "-")
+            or configurado.startswith(listado + "-"))
+
+
 def flash_para_leer(modelos: Iterable[dict]) -> List[str]:
     """Los Flash que aceptan generateContent, los más recientes primero."""
-    nombres = {m["nombre"] for m in modelos
+    nombres = {m["nombre"] for m in _leen(list(modelos))
                if m["nombre"].startswith("gemini-") and "flash" in m["nombre"]
-               and ACCION_LECTURA in (m.get("acciones") or [])
                and not any(x in m["nombre"] for x in _NO_SIRVEN)}
     # Dentro de la misma versión, el nombre corto (el estable) delante.
     return sorted(nombres, key=lambda n: (-_version(n)[0], -_version(n)[1],
@@ -77,14 +93,19 @@ def flash_para_leer(modelos: Iterable[dict]) -> List[str]:
 
 
 def no_disponibles(configurados: Iterable[str], modelos: Iterable[dict]) -> List[str]:
-    """Los modelos configurados que no están en la lista de Google (o están
-    pero no sirven para leer). Con la lista vacía no se afirma nada."""
+    """Los modelos configurados que no aparecen en la lista de Google (o
+    están pero no sirven para leer).
+
+    Un aviso falso aquí asusta en plena campaña, así que ante la duda no se
+    afirma nada: ni con la lista vacía, ni con una lista rara (sin un solo
+    Flash para leer: no es la que se espera), ni si el configurado es el
+    mismo modelo que uno listado con otra coletilla de versión."""
     modelos = list(modelos)
-    if not modelos:
+    if not modelos or not flash_para_leer(modelos):
         return []
-    sirven = {m["nombre"] for m in modelos
-              if ACCION_LECTURA in (m.get("acciones") or [])}
-    return [c for c in configurados if _nombre(c) not in sirven]
+    sirven = {m["nombre"] for m in _leen(modelos)}
+    return [c for c in configurados
+            if not any(_es_el_mismo(_nombre(c), n) for n in sirven)]
 
 
 def comprobar(api_key: str, configurados: Optional[List[str]] = None,
@@ -112,15 +133,14 @@ def texto_aviso(faltan: List[str], disponibles: List[str]) -> str:
     if not faltan:
         return ""
     uno = len(faltan) == 1
-    texto = (f"Google ya no ofrece {'el modelo' if uno else 'los modelos'} de "
-             f"lectura {' ni '.join(faltan)} con su clave: las facturas se "
-             "leerán solo con el otro modelo, o no se leerán. ")
+    # Prudente: que no aparezca en la lista no prueba que no lea (pasa con
+    # modelos en vista previa). Se dice lo que se ha visto y dónde mirarlo.
+    texto = (f"{'El modelo' if uno else 'Los modelos'} {' y '.join(faltan)} "
+             f"no aparece{'' if uno else 'n'} en la lista de Google: "
+             f"compruébelo{'' if uno else 's'} en Modelos de lectura")
     if disponibles:
-        texto += ("Elija otro en Configuración → Modelos de lectura (el más "
-                  f"reciente disponible es {disponibles[0]}).")
-    else:
-        texto += "Revise los modelos en Configuración → Modelos de lectura."
-    return texto
+        texto += f" (el más reciente de la lista es {disponibles[0]})"
+    return texto + "."
 
 
 class HiloModelos(QObject):

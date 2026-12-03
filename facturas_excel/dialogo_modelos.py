@@ -163,9 +163,11 @@ class DialogoModelos(QDialog):
             return
         self.btn_disponibles.setEnabled(False)
         self._decir_disponibles("Preguntando a Google…")
+        # Lo elegido se lee AQUÍ, en el hilo de la ventana: desde el otro no
+        # se toca ningún control de Qt.
+        elegidos = self.elegidos()
         hilo = self._hilo_modelos = modelos_gemini.HiloModelos(
-            api_key, lambda clave: modelos_gemini.comprobar(
-                clave, self.elegidos()))
+            api_key, lambda clave: modelos_gemini.comprobar(clave, elegidos))
         hilo.resultado.connect(self.poner_disponibles)
         hilo.error.connect(self._error_disponibles)
         hilo.start()
@@ -206,9 +208,9 @@ class DialogoModelos(QDialog):
                  + ", ".join(disponibles[:8])
                  + ("…" if len(disponibles) > 8 else "") + ".")
         if faltan:
-            texto = (f"⚠ {' y '.join(faltan)} ya no está"
+            texto = (f"⚠ {' y '.join(faltan)} no aparece"
                      f"{'n' if len(faltan) > 1 else ''} en la lista de Google: "
-                     "elija otro en el desplegable. " + texto)
+                     "compruébelo o elija otro en el desplegable. " + texto)
         else:
             texto += " Los que tiene elegidos siguen disponibles."
         self._decir_disponibles(texto)

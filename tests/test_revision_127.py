@@ -371,3 +371,81 @@ def test_recoger_solo_duda_del_ejercicio_con_dos_anios_seguidos_y_recientes(
     assert bool(recoger._duda_de_dos_anos(texto)) is duda
     if duda:
         assert "2026 y de 2027" in recoger._duda_de_dos_anos(texto)
+
+
+# =====================================================================
+# F8. Modelos de lectura: ningún aviso falso
+# =====================================================================
+from types import SimpleNamespace
+
+from facturas_excel import modelos_gemini
+
+
+def _google(*modelos):
+    """Un cliente de Gemini de mentira: [(nombre, acciones o None)]."""
+    lista = [SimpleNamespace(name=nombre, display_name=nombre,
+                             supported_actions=acciones)
+             for nombre, acciones in modelos]
+    return SimpleNamespace(models=SimpleNamespace(list=lambda: iter(lista)))
+
+
+_LEE = ["generateContent"]
+_CONFIGURADOS = ["gemini-3.8-flash", "gemini-3.7-flash"]
+
+
+@pytest.mark.parametrize("lista, faltan", [
+    # La lista no trae las acciones de ninguno: no se filtra por ellas.
+    ([("models/gemini-3.8-flash", None), ("models/gemini-3.7-flash", None)], []),
+    # El mismo modelo con su coletilla de versión, con o sin «models/».
+    ([("models/gemini-3.8-flash-001", _LEE), ("gemini-3.7-flash", _LEE)], []),
+    ([("gemini-3.8-flash", _LEE), ("models/gemini-3.7", _LEE)], []),
+    # Una lista rara (ni un Flash para leer): no se afirma nada.
+    ([("models/texto-raro-1", _LEE)], []),
+    ([("models/gemini-embedding-001", ["embedContent"])], []),
+    # Y cuando falta de verdad, se dice.
+    ([("models/gemini-4.0-flash", _LEE), ("models/gemini-3.7-flash", _LEE)],
+     ["gemini-3.8-flash"]),
+    ([("models/gemini-3.8-flash", ["bidiGenerateContent"]),
+      ("models/gemini-3.7-flash", _LEE)], ["gemini-3.8-flash"]),
+])
+def test_no_se_avisa_de_un_modelo_que_si_esta(lista, faltan):
+    r = modelos_gemini.comprobar("clave", _CONFIGURADOS, _google(*lista))
+    assert r["faltan"] == faltan
+
+
+def test_el_aviso_del_modelo_dice_lo_que_se_ha_visto_sin_dar_nada_por_roto():
+    aviso = modelos_gemini.texto_aviso(["gemini-3.8-flash"], ["gemini-4.0-flash"])
+    assert aviso == ("El modelo gemini-3.8-flash no aparece en la lista de "
+                     "Google: compruébelo en Modelos de lectura (el más "
+                     "reciente de la lista es gemini-4.0-flash).")
+    assert "no se leerán" not in aviso
+
+
+# =====================================================================
+# F9. El diálogo de modelos no toca sus controles desde el otro hilo
+# =====================================================================
+def test_lo_elegido_se_lee_en_el_hilo_de_la_ventana(monkeypatch):
+    import threading
+    import time
+    from facturas_excel.dialogo_modelos import DialogoModelos
+    d = DialogoModelos()
+    quien, de_verdad = [], d.elegidos
+
+    def elegidos():
+        quien.append(threading.current_thread() is threading.main_thread())
+        return de_verdad()
+    monkeypatch.setattr(d, "elegidos", elegidos)
+    recibido = []
+    monkeypatch.setattr(
+        modelos_gemini, "comprobar",
+        lambda clave, configurados: recibido.append(configurados) or {
+            "faltan": [], "disponibles": ["gemini-3.8-flash"]})
+    d.ver_disponibles("clave-falsa")
+    limite = time.time() + 5
+    while not recibido and time.time() < limite:
+        _app.processEvents()
+        time.sleep(0.01)
+    d._hilo_modelos._hilo.join(5)
+    _app.processEvents()
+    assert quien == [True]
+    assert recibido == [["gemini-3.8-flash", "gemini-3.7-flash"]]
