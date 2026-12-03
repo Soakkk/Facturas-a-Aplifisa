@@ -123,15 +123,19 @@ def _nifs_del_texto(texto: str) -> List[str]:
     return salida
 
 
-def _anos_del_texto(texto: str) -> Counter:
+def _anos_del_texto(texto: str, dos_cifras: bool = True) -> Counter:
     """Cuántas fechas del documento hay de cada año.
 
     Solo fechas que existen y que no son posteriores a hoy: en enero, un
     vencimiento del 28/02 (o un «válido hasta 31/12») no es la fecha de la
-    factura, y antes contaba por ser «de este año»."""
+    factura, y antes contaba por ser «de este año». `dos_cifras`: si
+    cuentan las de año con dos cifras («12-10-24», que tantas veces es una
+    referencia o un teléfono)."""
     hoy = date.today()
     anos = Counter()
     for d, m, a in _RE_FECHA.findall(texto):
+        if len(a) == 2 and not dos_cifras:
+            continue
         ano = int(a) + (2000 if len(a) == 2 else 0)
         if ano < 2000:
             continue
@@ -153,10 +157,21 @@ def _ejercicio_del_texto(texto: str) -> Optional[int]:
 def _duda_de_dos_anos(texto: str) -> str:
     """Si el documento trae fechas de más de un año (la factura de enero de
     un suministro de diciembre), el ejercicio no se da por bueno solo."""
-    anos = sorted(_anos_del_texto(texto))
-    if len(anos) < 2:
+    # Solo la duda de verdad: el año pasado y este (los dos seguidos), y
+    # con el que menos sale pesando algo (dos fechas, o tres de cada diez
+    # de las de esos dos años).
+    # Una fecha suelta de hace años (la inscripción en el Registro
+    # Mercantil, el contrato, la póliza) o una referencia que parece una
+    # fecha («12-10-24») dejaban en duda casi todos los documentos.
+    todos = _anos_del_texto(texto, dos_cifras=False)
+    hoy = date.today().year
+    anos = sorted(a for a in todos if a >= hoy - 1)
+    if len(anos) != 2:
         return ""
-    return ("El documento trae fechas de " + " y de ".join(str(a) for a in anos[:3])
+    menor = min(todos[a] for a in anos)
+    if menor < 2 and menor * 10 < sum(todos[a] for a in anos) * 3:
+        return ""
+    return ("El documento trae fechas de " + " y de ".join(str(a) for a in anos)
             + ": compruebe el ejercicio")
 
 

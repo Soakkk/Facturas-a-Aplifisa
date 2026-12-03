@@ -337,3 +337,37 @@ def test_el_prompt_pide_la_fecha_de_operacion_solo_si_viene_expresa():
     from facturas_excel.extraccion import _PROMPT
     assert 'rellena "fecha_operacion" SOLO si la factura indica' in _PROMPT
     assert "pon su ULTIMO dia" in _PROMPT
+
+
+# =====================================================================
+# F7. Recoger: la duda de los dos años, solo cuando la hay
+# =====================================================================
+class _Enero(date):
+    @classmethod
+    def today(cls):
+        return cls(2027, 1, 20)
+
+
+@pytest.mark.parametrize("texto, duda", [
+    # Una fecha vieja suelta (el Registro Mercantil, el contrato, la póliza).
+    ("Factura 123 Fecha 15/12/2026 Total 121,00. Inscrita en el Registro "
+     "Mercantil el 12/03/2005, tomo 1", False),
+    ("Fecha factura 03/12/2026. Lectura anterior 02/11/2026, lectura actual "
+     "02/12/2026. Contrato de 14/06/2019", False),
+    ("Fecha 03/01/2027 Periodo 01/12/2026 a 31/12/2026. Póliza vigente "
+     "desde 01/01/2025", True),
+    # Una referencia con pinta de fecha de dos cifras no cuenta.
+    ("Fecha 10/12/2026 Ref. pedido 12-10-26 y 11-01-27", False),
+    # Una sola del otro año entre muchas (menos de tres de cada diez).
+    ("04/01/2027 " + " ".join(f"{d:02d}/12/2026" for d in range(1, 9)), False),
+    # La duda de verdad: la factura de enero de un suministro de diciembre.
+    ("Fecha: 04/01/2027 Suministro del 01/12/2026 al 31/12/2026", True),
+    ("Fecha 04/01/2027 Entrega 30/12/2026", True),
+])
+def test_recoger_solo_duda_del_ejercicio_con_dos_anios_seguidos_y_recientes(
+        monkeypatch, texto, duda):
+    from facturas_excel import recoger
+    monkeypatch.setattr(recoger, "date", _Enero)
+    assert bool(recoger._duda_de_dos_anos(texto)) is duda
+    if duda:
+        assert "2026 y de 2027" in recoger._duda_de_dos_anos(texto)
